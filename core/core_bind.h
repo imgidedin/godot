@@ -595,6 +595,7 @@ public:
 
 	void set_time_scale(double p_scale);
 	double get_time_scale();
+	double get_physics_time_scale();
 
 	MainLoop *get_main_loop() const;
 

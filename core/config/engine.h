@@ -73,6 +73,7 @@ private:
 	double _game_time_scale = 1.0;
 	double _user_time_scale = 1.0;
 	uint64_t _physics_frames = 0;
+	double _physics_time_scale = 1.0; // the game time scale the current physics step runs with
 	int max_physics_steps_per_frame = 8;
 	int max_user_physics_steps_per_frame = 8;
 	double _physics_interpolation_fraction = 0.0f;
@@ -142,6 +143,7 @@ public:
 	uint64_t get_frames_drawn();
 
 	uint64_t get_physics_frames() const { return _physics_frames; }
+	double get_physics_time_scale() const { return _physics_time_scale; }
 	uint64_t get_process_frames() const { return _process_frames; }
 	bool is_in_physics_frame() const { return _in_physics; }
 	uint64_t get_frame_ticks() const { return _frame_ticks; }

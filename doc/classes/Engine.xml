@@ -113,6 +113,12 @@
 				Returns the fraction through the current physics tick we are at the time of rendering the frame. This can be used to implement fixed timestep interpolation.
 			</description>
 		</method>
+		<method name="get_physics_time_scale">
+			<return type="float" />
+			<description>
+				Returns the [member time_scale] the current physics step runs with, read at the start of the step. Changing [member time_scale] during a physics step affects the next step, so this can differ from [member time_scale] until then. Outside a physics step, returns the value of the last one.
+			</description>
+		</method>
 		<method name="get_process_frames" qualifiers="const">
 			<return type="int" />
 			<description>
