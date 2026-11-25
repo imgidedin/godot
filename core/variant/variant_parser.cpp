@@ -2236,7 +2236,7 @@ Error VariantWriter::write(const Variant &p_variant, StoreStringFunc p_store_str
 		} break;
 
 		case Variant::DICTIONARY: {
-			Dictionary dict = p_variant;
+			const Dictionary dict = p_variant;
 
 			if (dict.is_typed()) {
 				p_store_string_func(p_store_string_ud, "Dictionary[");
@@ -2337,7 +2337,9 @@ Error VariantWriter::write(const Variant &p_variant, StoreStringFunc p_store_str
 		} break;
 
 		case Variant::ARRAY: {
-			Array array = p_variant;
+			// const: a read-only Array (a GDScript constant) iterated through the non-const path writes
+			// every element into one shared scratch Variant, which races when two threads serialize it.
+			const Array array = p_variant;
 
 			if (array.is_typed()) {
 				p_store_string_func(p_store_string_ud, "Array[");

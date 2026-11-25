@@ -3551,11 +3551,11 @@ String String::format(const Variant &values, const String &placeholder) const {
 	String new_string = *this;
 
 	if (values.get_type() == Variant::ARRAY) {
-		Array values_arr = values;
+		const Array values_arr = values;
 
 		for (int i = 0; i < values_arr.size(); i++) {
 			if (values_arr[i].get_type() == Variant::ARRAY) { //Array in Array structure [["name","RobotGuy"],[0,"godot"],["strength",9000.91]]
-				Array value_arr = values_arr[i];
+				const Array value_arr = values_arr[i];
 
 				if (value_arr.size() == 2) {
 					String key = value_arr[0];

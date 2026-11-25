@@ -261,7 +261,7 @@ uint32_t PackedDataContainer::_pack(const Variant &p_data, Vector<uint8_t> &tmpd
 			return _pack(Variant(), tmpdata, string_cache);
 		} break;
 		case Variant::DICTIONARY: {
-			Dictionary d = p_data;
+			const Dictionary d = p_data;
 			//size is known, use sort
 			uint32_t pos = tmpdata.size();
 			int len = d.size();
@@ -294,7 +294,7 @@ uint32_t PackedDataContainer::_pack(const Variant &p_data, Vector<uint8_t> &tmpd
 
 		} break;
 		case Variant::ARRAY: {
-			Array a = p_data;
+			const Array a = p_data;
 			//size is known, use sort
 			uint32_t pos = tmpdata.size();
 			int len = a.size();

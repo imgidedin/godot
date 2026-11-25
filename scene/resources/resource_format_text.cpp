@@ -1715,7 +1715,7 @@ void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, 
 
 		} break;
 		case Variant::ARRAY: {
-			Array varray = p_variant;
+			const Array varray = p_variant;
 			_find_resources(varray.get_typed_script());
 			for (const Variant &var : varray) {
 				_find_resources(var);

@@ -464,7 +464,7 @@ Ref<Resource> Resource::duplicate_for_local_scene(Node *p_for_scene, DuplicateRe
 void Resource::_find_sub_resources(const Variant &p_variant, HashSet<Ref<Resource>> &p_resources_found) {
 	switch (p_variant.get_type()) {
 		case Variant::ARRAY: {
-			Array a = p_variant;
+			const Array a = p_variant;
 			for (int i = 0; i < a.size(); i++) {
 				_find_sub_resources(a[i], p_resources_found);
 			}

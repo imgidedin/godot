@@ -1849,7 +1849,7 @@ void ResourceFormatSaverBinaryInstance::write_variant(Ref<FileAccess> f, const V
 		} break;
 		case Variant::ARRAY: {
 			f->store_32(VARIANT_ARRAY);
-			Array a = p_property;
+			const Array a = p_property;
 			f->store_32(uint32_t(a.size()));
 			for (const Variant &var : a) {
 				write_variant(f, var, resource_map, external_resources, string_map);
@@ -2036,7 +2036,7 @@ void ResourceFormatSaverBinaryInstance::_find_resources(const Variant &p_variant
 		} break;
 
 		case Variant::ARRAY: {
-			Array varray = p_variant;
+			const Array varray = p_variant;
 			_find_resources(varray.get_typed_script());
 			for (const Variant &v : varray) {
 				_find_resources(v);
