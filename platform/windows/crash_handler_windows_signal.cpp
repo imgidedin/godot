@@ -56,6 +56,79 @@
 #pragma pack(push, before_imagehlp, 8)
 #include <imagehlp.h>
 #pragma pack(pop, before_imagehlp)
+#include <dbghelp.h>
+
+#include <cstdio>
+
+// Jornada: o minidump da queda (tools/godot/quedas-minidump.patch no jogo). O handler por signal() da
+// CRT so vale na linha principal: uma queda em outra linha (a do driver, a do desenho, as tarefas)
+// fechava o jogo sem pilha. Este filtro vale em qualquer linha que chega ao fim sem tratar a excecao:
+// grava %TEMP%\jornada_quedas\Godot_<pid>.dmp (ler com o .pdb do mesmo build: lldb, WinDbg) e segue
+// para o filtro de antes (o da CRT: as excecoes C++ nao pegas vao para o std::terminate).
+// Quem grava e uma linha propria, criada no initialize e parada esperando: a linha que caiu so passa
+// a excecao e espera (o dump precisa de pilha, que pode faltar na que caiu). So a primeira queda
+// grava; outra ao mesmo tempo espera o fim dela. Fora do alcance: na linha principal o handler por
+// signal() roda antes (o dump sai da queda seguinte, na mesma instrucao); fail-fast (0xC0000409, a
+// pilha protegida; 0xC0000374, o heap) nao passa por filtro nenhum.
+static wchar_t jornada_dump_dir[MAX_PATH] = {};
+static LPTOP_LEVEL_EXCEPTION_FILTER jornada_prev_filter = nullptr;
+static HANDLE jornada_dump_go = nullptr;      // a queda chegou: grave
+static HANDLE jornada_dump_done = nullptr;    // gravado
+static volatile LONG jornada_dump_taken = 0;  // 1: uma queda ja esta sendo gravada
+static EXCEPTION_POINTERS *jornada_dump_ep = nullptr;
+static DWORD jornada_dump_thread = 0;
+static DWORD jornada_dump_writer_id = 0;   // a linha gravadora (se ela cair, nao espera a si mesma)
+
+static DWORD WINAPI jornada_dump_writer(LPVOID) {
+	WaitForSingleObject(jornada_dump_go, INFINITE);
+	wchar_t path[MAX_PATH + 32];
+	_snwprintf(path, MAX_PATH + 32, L"%lsGodot_%lu.dmp", jornada_dump_dir, GetCurrentProcessId());
+	HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (f != INVALID_HANDLE_VALUE) {
+		MINIDUMP_EXCEPTION_INFORMATION info = {};
+		info.ThreadId = jornada_dump_thread;
+		info.ExceptionPointers = jornada_dump_ep;
+		info.ClientPointers = FALSE;
+		BOOL ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f,
+				(MINIDUMP_TYPE)(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory | MiniDumpScanMemory | MiniDumpWithDataSegs), &info, nullptr, nullptr);
+		CloseHandle(f);
+		fwprintf(stderr, L"Jornada: queda 0x%08lx na linha %lu, minidump %ls em %ls\n", jornada_dump_ep->ExceptionRecord->ExceptionCode,
+				jornada_dump_thread, ok ? L"gravado" : L"FALHOU", path);
+	} else {
+		fwprintf(stderr, L"Jornada: queda 0x%08lx na linha %lu, sem minidump (nao abriu %ls)\n", jornada_dump_ep->ExceptionRecord->ExceptionCode,
+				jornada_dump_thread, path);
+	}
+	fflush(stderr);
+	SetEvent(jornada_dump_done);
+	return 0;
+}
+
+static LONG WINAPI jornada_dump_filter(EXCEPTION_POINTERS *ep) {
+	bool silent = OS::get_singleton() != nullptr && OS::get_singleton()->is_crash_handler_silent();
+	if (!silent && jornada_dump_go != nullptr && GetCurrentThreadId() != jornada_dump_writer_id) {
+		if (InterlockedCompareExchange(&jornada_dump_taken, 1, 0) == 0) {
+			jornada_dump_ep = ep;
+			jornada_dump_thread = GetCurrentThreadId();
+			SetEvent(jornada_dump_go);
+		}
+		WaitForSingleObject(jornada_dump_done, 60000);
+	}
+	return jornada_prev_filter != nullptr ? jornada_prev_filter(ep) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+// --testar-queda (na linha de comando do motor): 8 s depois da partida, com o desenho, o DLSS e o
+// Streamline ja de pe, uma linha crua (nao da CRT) escreve no endereco 0. Confere que o dump sai e que
+// ninguem trocou o filtro (o motor avisa se trocou).
+static DWORD WINAPI jornada_crash_test(LPVOID) {
+	Sleep(8000);
+	// (le o filtro de agora e o devolve: a queda segue o caminho de uma queda de verdade)
+	LPTOP_LEVEL_EXCEPTION_FILTER now = SetUnhandledExceptionFilter(jornada_dump_filter);
+	SetUnhandledExceptionFilter(now);
+	fwprintf(stderr, L"Jornada: --testar-queda, o filtro %ls\n", now == jornada_dump_filter ? L"ainda e o nosso" : L"FOI TROCADO por outro (sem dump)");
+	fflush(stderr);
+	*(volatile int *)nullptr = 1;
+	return 0;
+}
 
 struct CrashHandlerData {
 	int64_t index = 0;
@@ -310,6 +383,11 @@ void CrashHandler::disable() {
 	}
 
 #if defined(CRASH_HANDLER_EXCEPTION)
+	// (so se o de agora e o nosso: o de uma DLL posto por cima fica)
+	LPTOP_LEVEL_EXCEPTION_FILTER now = SetUnhandledExceptionFilter(jornada_prev_filter);
+	if (now != jornada_dump_filter) {
+		SetUnhandledExceptionFilter(now);
+	}
 	signal(SIGSEGV, nullptr);
 	signal(SIGFPE, nullptr);
 	signal(SIGILL, nullptr);
@@ -320,6 +398,35 @@ void CrashHandler::disable() {
 
 void CrashHandler::initialize() {
 #if defined(CRASH_HANDLER_EXCEPTION)
+	DWORD n = GetTempPathW(MAX_PATH - 20, jornada_dump_dir);
+	if (n > 0 && n < MAX_PATH - 20) {
+		wcscat(jornada_dump_dir, L"jornada_quedas\\");
+		CreateDirectoryW(jornada_dump_dir, nullptr);
+		HANDLE go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		jornada_dump_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+		if (go != nullptr && jornada_dump_done != nullptr) {
+			jornada_dump_go = go;
+			HANDLE writer = CreateThread(nullptr, 1 << 20, jornada_dump_writer, nullptr, 0, &jornada_dump_writer_id);
+			if (writer != nullptr) {
+				// (pelo GetProcAddress, como drivers/windows/thread_windows.cpp: antes do Windows 10 1607 nao ha)
+				typedef HRESULT(WINAPI * SetThreadDescriptionPtr)(HANDLE, PCWSTR);
+				SetThreadDescriptionPtr describe = (SetThreadDescriptionPtr)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
+				if (describe != nullptr) {
+					describe(writer, L"Jornada: minidump da queda");
+				}
+				CloseHandle(writer);
+			} else {
+				jornada_dump_go = nullptr;
+			}
+		}
+	}
+	jornada_prev_filter = SetUnhandledExceptionFilter(jornada_dump_filter);
+	if (wcsstr(GetCommandLineW(), L" --testar-queda") != nullptr && wcsstr(GetCommandLineW(), L"--disable-crash-handler") == nullptr) {
+		HANDLE t = CreateThread(nullptr, 0, jornada_crash_test, nullptr, 0, nullptr);
+		if (t != nullptr) {
+			CloseHandle(t);
+		}
+	}
 	signal(SIGSEGV, CrashHandlerException);
 	signal(SIGFPE, CrashHandlerException);
 	signal(SIGILL, CrashHandlerException);
