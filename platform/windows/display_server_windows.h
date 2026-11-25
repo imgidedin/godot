@@ -289,6 +289,8 @@ class DisplayServerWindows : public DisplayServer {
 	struct WindowData {
 		HWND hWnd;
 		DisplayServerEnums::WindowID id;
+		bool refresh_moved = true; // moved since the rate was last told to the rendering device (_tell_refresh_rates)
+		int refresh_screen = -2; // the screen whose rate it was told (-2: none yet)
 		WinRTWindowData *wrt_wd = nullptr;
 
 		Vector<Vector2> mpath;
@@ -518,6 +520,8 @@ class DisplayServerWindows : public DisplayServer {
 
 	void _process_activate_event(DisplayServerEnums::WindowID p_window_id);
 	void _process_key_events();
+	bool refresh_display_changed = false;
+	void _tell_refresh_rates();
 
 	static void _dispatch_input_events(const Ref<InputEvent> &p_event);
 	void _dispatch_input_event(const Ref<InputEvent> &p_event);

@@ -1323,6 +1323,9 @@ public:
 	void latency_marker(LatencyMarker p_marker, uint64_t p_frame);
 	bool screen_get_hdr_output_supported(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	Error screen_free(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	// The refresh rate (Hz) of the screen the window is on, for the driver to pace max_fps with V-Sync. Given
+	// by the display server from the main thread, when it changes (0: unknown, no pacing).
+	void screen_set_refresh_rate(DisplayServerEnums::WindowID p_screen, float p_refresh_rate);
 
 private:
 	/********************************/

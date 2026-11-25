@@ -118,6 +118,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkGetSwapchainImagesKHR GetSwapchainImagesKHR = nullptr;
 		PFN_vkAcquireNextImageKHR AcquireNextImageKHR = nullptr;
 		PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
+		PFN_vkWaitForPresentKHR WaitForPresentKHR = nullptr;
 		PFN_vkCreateRenderPass2KHR CreateRenderPass2KHR = nullptr;
 		PFN_vkCmdEndRenderPass2KHR EndRenderPass2KHR = nullptr;
 
@@ -169,6 +170,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool ray_query_support = false;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
+	bool present_wait_support = false; // VK_KHR_present_id and VK_KHR_present_wait: max_fps paced in phase with the display.
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
 #if defined(VK_TRACK_DEVICE_MEMORY)
@@ -470,6 +472,12 @@ private:
 		RenderPassID render_pass;
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
+		VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+		float refresh_rate = 0.0f; // Of the screen it is shown on (swap_chain_set_refresh_rate); 0: unknown.
+		uint64_t present_id = 0; // The last one presented (VK_KHR_present_id); 0: none yet.
+		double refresh_at = 0.0; // usec: the refresh that showed the last image, on the paced grid (_pace_present); 0: none yet.
+		int wait_misses = 0; // vkWaitForPresentKHR that did not resolve in a row (_pace_present gives up at PACE_MISSES).
+		uint64_t pace_skips = 0; // presents since it gave up (it tries again every PACE_RETRY).
 #ifdef WINDOWS_ENABLED
 		FrameGeneration frame_generation_wanted = FRAME_GENERATION_NONE;
 		VkFormat frame_generation_hudless_format = VK_FORMAT_UNDEFINED;
@@ -483,6 +491,9 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	bool _pace_present(SwapChain *p_swap_chain);
+	static const int PACE_MISSES = 3;
+	static const uint64_t PACE_RETRY = 300;
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -494,6 +505,7 @@ public:
 	virtual ColorSpace swap_chain_get_color_space(SwapChainID p_swap_chain) override final;
 	virtual bool swap_chain_get_hdr_output_supported(SwapChainID p_swap_chain) override final;
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) override final;
+	virtual void swap_chain_set_refresh_rate(SwapChainID p_swap_chain, float p_refresh_rate) override final;
 	virtual void swap_chain_free(SwapChainID p_swap_chain) override final;
 
 private:

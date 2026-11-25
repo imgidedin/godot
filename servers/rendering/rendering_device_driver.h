@@ -490,6 +490,8 @@ public:
 	// Tells the swapchain the max_fps so it can use the proper frame pacing.
 	// Android uses this with Swappy library. Some implementations or platforms may ignore this hint.
 	virtual void swap_chain_set_max_fps(SwapChainID p_swap_chain, int p_max_fps) {}
+	// The refresh rate (Hz) of the screen the swap chain is shown on, for pacing max_fps (0: unknown).
+	virtual void swap_chain_set_refresh_rate(SwapChainID p_swap_chain, float p_refresh_rate) {}
 	// Frame generation (a generated frame presented between two rendered ones): which one is asked
 	// for; it starts or stops when the swap chain is next recreated. p_hudless_format is the format of
 	// the image before the UI that the renderer gives each frame.

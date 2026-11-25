@@ -586,6 +586,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NV_RAY_TRACING_VALIDATION_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_PRESENT_ID_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_PRESENT_WAIT_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -916,6 +918,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceRayTracingPipelineFeaturesKHR raytracing_pipeline_features = {};
 		VkPhysicalDeviceSynchronization2FeaturesKHR sync_2_features = {};
 		VkPhysicalDeviceRayTracingValidationFeaturesNV raytracing_validation_features = {};
+		VkPhysicalDevicePresentIdFeaturesKHR present_id_features = {};
+		VkPhysicalDevicePresentWaitFeaturesKHR present_wait_features = {};
 
 		const bool use_1_2_features = physical_device_properties.apiVersion >= VK_API_VERSION_1_2;
 		if (use_1_2_features) {
@@ -974,6 +978,14 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			pipeline_cache_control_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES;
 			pipeline_cache_control_features.pNext = next_features;
 			next_features = &pipeline_cache_control_features;
+		}
+
+		if (enabled_device_extension_names.has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && enabled_device_extension_names.has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) {
+			present_id_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+			present_id_features.pNext = next_features;
+			present_wait_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR;
+			present_wait_features.pNext = &present_id_features;
+			next_features = &present_wait_features;
 		}
 
 		if (enabled_device_extension_names.has(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME)) {
@@ -1075,6 +1087,10 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 
 		if (enabled_device_extension_names.has(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME)) {
 			pipeline_cache_control_support = pipeline_cache_control_features.pipelineCreationCacheControl;
+		}
+
+		if (enabled_device_extension_names.has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && enabled_device_extension_names.has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME)) {
+			present_wait_support = present_id_features.presentId && present_wait_features.presentWait;
 		}
 
 		if (enabled_device_extension_names.has(VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) {
@@ -1457,6 +1473,18 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &pipeline_cache_control_features;
 	}
 
+	VkPhysicalDevicePresentIdFeaturesKHR present_id_features = {};
+	VkPhysicalDevicePresentWaitFeaturesKHR present_wait_features = {};
+	if (present_wait_support) {
+		present_id_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR;
+		present_id_features.pNext = create_info_next;
+		present_id_features.presentId = VK_TRUE;
+		present_wait_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR;
+		present_wait_features.pNext = &present_id_features;
+		present_wait_features.presentWait = VK_TRUE;
+		create_info_next = &present_wait_features;
+	}
+
 	VkPhysicalDeviceFaultFeaturesEXT device_fault_features = {};
 	if (device_fault_support) {
 		device_fault_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
@@ -1587,6 +1615,10 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		device_functions.GetSwapchainImagesKHR = PFN_vkGetSwapchainImagesKHR(functions.GetDeviceProcAddr(vk_device, "vkGetSwapchainImagesKHR"));
 		device_functions.AcquireNextImageKHR = PFN_vkAcquireNextImageKHR(functions.GetDeviceProcAddr(vk_device, "vkAcquireNextImageKHR"));
 		device_functions.QueuePresentKHR = PFN_vkQueuePresentKHR(functions.GetDeviceProcAddr(vk_device, "vkQueuePresentKHR"));
+		if (present_wait_support) {
+			device_functions.WaitForPresentKHR = PFN_vkWaitForPresentKHR(functions.GetDeviceProcAddr(vk_device, "vkWaitForPresentKHR"));
+			present_wait_support = device_functions.WaitForPresentKHR != nullptr;
+		}
 
 		if (enabled_device_extension_names.has(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME)) {
 			device_functions.CreateRenderPass2KHR = PFN_vkCreateRenderPass2KHR(functions.GetDeviceProcAddr(vk_device, "vkCreateRenderPass2KHR"));
@@ -3406,6 +3438,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			}
 		}
 		if (generating != UINT32_MAX) {
+			Engine::get_singleton()->set_max_fps_by_display(false); // (the CPU limiter keeps max_fps: no pacing here)
 			// The swap chain that generates frames (one at most) presents first, through AMD's
 			// function, and the others after it; each waits for the rendering on its own semaphore.
 			// AMD's function submits to this queue from its own threads, taking submit_mutex itself,
@@ -3488,6 +3521,35 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		} else
 #endif
 		{
+			// max_fps in phase with the display (_pace_present); then each image gets its id, which the
+			// next present waits on.
+			bool paced = false;
+			thread_local LocalVector<uint64_t> present_ids;
+			VkPresentIdKHR present_id_info = {};
+			// (not through Swappy, which paces on its own, nor a swap chain hooked by DLSS Frame Generation,
+			// which presents the generated images from its own queue)
+			bool ours = present_wait_support;
+#if defined(SWAPPY_FRAME_PACING_ENABLED)
+			ours = ours && !swappy_frame_pacer_enable;
+#endif
+#ifdef WINDOWS_ENABLED
+			for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+				ours = ours && !((SwapChain *)(p_swap_chains[i].id))->dlss_frame_generation;
+			}
+#endif
+			if (ours) {
+				paced = _pace_present((SwapChain *)(p_swap_chains[0].id));
+				present_ids.resize(p_swap_chains.size());
+				for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+					present_ids[i] = ++((SwapChain *)(p_swap_chains[i].id))->present_id;
+				}
+				present_id_info.sType = VK_STRUCTURE_TYPE_PRESENT_ID_KHR;
+				present_id_info.swapchainCount = present_ids.size();
+				present_id_info.pPresentIds = present_ids.ptr();
+				present_info.pNext = &present_id_info;
+			}
+			Engine::get_singleton()->set_max_fps_by_display(paced);
+
 			device_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 			if (swappy_frame_pacer_enable) {
@@ -4036,6 +4098,11 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.compositeAlpha = composite_alpha;
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
+	swap_chain->present_mode = present_mode;
+	swap_chain->present_id = 0; // (the ids are per VkSwapchainKHR)
+	swap_chain->refresh_at = 0.0;
+	swap_chain->wait_misses = 0;    // (a new swap chain: try the wait again at once)
+	swap_chain->pace_skips = 0;
 	bool generating_frames = false;
 #ifdef WINDOWS_ENABLED
 	if (dlss_device && (frame_generation_swap_chains.is_empty() || frame_generation_swap_chains.has(swap_chain))) {
@@ -4389,6 +4456,92 @@ void RenderingDeviceDriverVulkan::swap_chain_set_max_fps(SwapChainID p_swap_chai
 		SwappyVk_setSwapIntervalNS(vk_device, swap_chain->vk_swapchain, MAX(swap_chain->refresh_duration, max_time));
 	}
 #endif
+}
+
+void RenderingDeviceDriverVulkan::swap_chain_set_refresh_rate(SwapChainID p_swap_chain, float p_refresh_rate) {
+	DEV_ASSERT(p_swap_chain.id != 0);
+	((SwapChain *)(p_swap_chain.id))->refresh_rate = p_refresh_rate;
+}
+
+// Engine::max_fps with V-Sync, when it divides the refresh rate (30 at 60 Hz, 72 at 144 Hz: one image every
+// k refreshes). The CPU frame limiter (OS::add_frame_delay) is a clock of its own, and against the display's
+// it drifts: now and then an image stays 3 refreshes and the next one 1 (at 30 on 60 Hz, a 50 ms frame and a
+// 17 ms one about once a second). Here the present keeps the phase instead: it waits for the previous image
+// to be shown (VK_KHR_present_wait) and presents this one 0.3 of a refresh after the (k-1)th refresh
+// from it, so FIFO shows it on the kth. Returns whether max_fps is paced here (the CPU limiter then stays
+// out: Engine::is_max_fps_by_display).
+bool RenderingDeviceDriverVulkan::_pace_present(SwapChain *p_swap_chain) {
+	const int max_fps = Engine::get_singleton()->get_max_fps();
+	const float refresh = p_swap_chain->refresh_rate;
+	const bool fifo = p_swap_chain->present_mode == VK_PRESENT_MODE_FIFO_KHR || p_swap_chain->present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+	if (max_fps <= 0 || refresh <= 0.0f || !fifo || Engine::get_singleton()->is_editor_hint()) {
+		return false;
+	}
+#ifdef WINDOWS_ENABLED
+	if (p_swap_chain->dlss_frame_generation) {
+		return false; // (Streamline presents from its own queue)
+	}
+#endif
+	const double ratio = double(refresh) / max_fps;
+	const int k = int(Math::round(ratio));
+	if (k < 2 || Math::abs(ratio - k) > 0.05 * k) {
+		return false; // (not a whole number of refreshes per image: the CPU limiter keeps max_fps)
+	}
+	if (p_swap_chain->present_id == 0) {
+		return true;
+	}
+	// A wait that never resolves (a driver whose present_wait does not signal, the window covered): after
+	// PACE_MISSES in a row the CPU limiter takes max_fps back, and the wait is tried again every PACE_RETRY
+	// presents (each miss cost (k + 1) refreshes: at 30 on 60 Hz, ~20 per second instead of 30).
+	if (p_swap_chain->wait_misses >= PACE_MISSES && ++p_swap_chain->pace_skips % PACE_RETRY != 0) {
+		return false;
+	}
+	const double period = 1000000.0 / refresh;
+	const VkResult shown = device_functions.WaitForPresentKHR(vk_device, p_swap_chain->vk_swapchain, p_swap_chain->present_id, uint64_t((k + 1) * period * 1000.0));
+	if (shown != VK_SUCCESS && shown != VK_SUBOPTIMAL_KHR) {
+		p_swap_chain->refresh_at = 0;
+		p_swap_chain->wait_misses++;
+		return p_swap_chain->wait_misses < PACE_MISSES; // (timeout, minimized, out of date: present now, and find the phase again)
+	}
+	p_swap_chain->wait_misses = 0;
+	p_swap_chain->pace_skips = 0;
+	// The wait returns after the refresh that showed the previous image, but late by a varying amount (up
+	// to a few ms through the compositor): taken as the phase itself, a quarter or half of the frames at
+	// 240 Hz went one refresh late. So the phase is a clock of its own, the grid of refreshes
+	// (refresh_at, on the one that showed the last image), and each return only corrects it: one that
+	// comes before the grid moves it there (the grid was late), and the late ones pull it a sixteenth of
+	// the way (the refresh rate the screen reports is not exact, so the grid slowly drifts).
+	const double seen = double(OS::get_singleton()->get_ticks_usec());
+	double grid = p_swap_chain->refresh_at;
+	if (grid == 0.0) {
+		grid = seen;
+	} else if (seen >= grid + (2 * k - 1) * period + period * 0.3) {
+		// This frame got here after its own target (it took longer than k refreshes): it goes now (waiting
+		// from the return made every slow frame slower still), and the grid goes to the refresh of now, on
+		// its own clock: kept k refreshes on from the old one, after a long stall it stayed behind and the
+		// frames after it all went out at once, without the limit.
+		p_swap_chain->refresh_at = grid + Math::floor((seen - grid) / period) * period;
+		return true;
+	} else {
+		// (the refresh on the grid at or before the return: the return only comes after the refresh, so a
+		// late one, more than half a refresh, rounded to the nearest one would read as early)
+		grid += Math::floor((seen - grid) / period + 0.25) * period;
+		grid = seen < grid ? seen : grid + MIN(seen - grid, period * 0.5) / 16.0;
+	}
+	p_swap_chain->refresh_at = grid;
+	// 0.3 of a refresh after the (k-1)th from it: past that refresh, with the rest of the interval for the
+	// compositor to take the image before the next one. Measured with PresentMon at 240 Hz, 30 per second,
+	// borderless: in the middle of the interval some images missed the compositor (9 refreshes); at a fifth,
+	// 5% went out a refresh early (7) and 2% late; 0.3 is between them. The sleep ends a millisecond early
+	// and the rest is a spin, for the phase not to depend on the timer.
+	const uint64_t at = uint64_t(grid + (k - 1) * period + period * 0.3);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (at > now + 1000) {
+		OS::get_singleton()->delay_usec(at - now - 1000);
+	}
+	while (OS::get_singleton()->get_ticks_usec() < at) {
+	}
+	return true;
 }
 
 void RenderingDeviceDriverVulkan::swap_chain_free(SwapChainID p_swap_chain) {

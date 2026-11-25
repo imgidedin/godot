@@ -2645,7 +2645,8 @@ void OS_Windows::add_frame_delay(bool p_can_draw, bool p_wake_for_events) {
 		dynamic_delay = get_low_processor_usage_mode_sleep_usec();
 	}
 	const int max_fps = Engine::get_singleton()->get_max_fps();
-	if (max_fps > 0 && !Engine::get_singleton()->is_editor_hint()) {
+	// (with the present pacing max_fps in phase with the display, a clock here would drift against it)
+	if (max_fps > 0 && !Engine::get_singleton()->is_editor_hint() && !Engine::get_singleton()->is_max_fps_by_display()) {
 		// Override the low processor usage mode sleep delay if the target FPS is lower.
 		dynamic_delay = MAX(dynamic_delay, (uint64_t)(1000000 / max_fps));
 	}

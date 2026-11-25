@@ -33,6 +33,7 @@
 #include "core/string/string_name.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/list.h"
+#include "core/templates/safe_refcount.h"
 
 class Object;
 class Dictionary;
@@ -66,6 +67,7 @@ private:
 	double physics_jitter_fix = 0.5;
 	double _fps = 1;
 	int _max_fps = 0;
+	SafeFlag _max_fps_by_display; // The present paces max_fps in phase with the display (Vulkan, present_wait).
 	int _audio_output_latency = 0;
 	double _time_scale = 1.0;
 	double _game_time_scale = 1.0;
@@ -127,6 +129,10 @@ public:
 
 	virtual void set_max_fps(int p_fps);
 	virtual int get_max_fps() const;
+	// Set by the rendering driver: while true, max_fps is kept by presenting in phase with the display
+	// (V-Sync on and max_fps dividing the refresh rate), and the CPU frame limiter stays out of it.
+	void set_max_fps_by_display(bool p_enabled) { _max_fps_by_display.set_to(p_enabled); }
+	bool is_max_fps_by_display() const { return _max_fps_by_display.is_set(); }
 
 	virtual void set_audio_output_latency(int p_msec);
 	virtual int get_audio_output_latency() const;

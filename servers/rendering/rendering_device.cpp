@@ -5513,6 +5513,15 @@ bool RenderingDevice::screen_get_hdr_output_supported(DisplayServerEnums::Window
 	return driver->swap_chain_get_hdr_output_supported(it->value);
 }
 
+void RenderingDevice::screen_set_refresh_rate(DisplayServerEnums::WindowID p_screen, float p_refresh_rate) {
+	_THREAD_SAFE_METHOD_
+
+	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
+	if (it != screen_swap_chains.end()) {
+		driver->swap_chain_set_refresh_rate(it->value, MAX(p_refresh_rate, 0.0f));
+	}
+}
+
 Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	_THREAD_SAFE_METHOD_
 

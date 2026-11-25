@@ -4517,6 +4517,39 @@ void DisplayServerWindows::process_raw_input() {
 	}
 }
 
+// The refresh rate of the screen each window is on, for the rendering device to pace max_fps with V-Sync:
+// told when the window is born, goes to another screen, or the display mode changes (WM_DISPLAYCHANGE).
+// Asked here, on the main thread, and only then: the rate is a slow call (QueryDisplayConfig), and the
+// rendering thread asking it would take this server's lock while holding the device's, the reverse of
+// the order in which a native window is created here.
+void DisplayServerWindows::_tell_refresh_rates() {
+	if (!rendering_device) {
+		return;
+	}
+	LocalVector<Pair<DisplayServerEnums::WindowID, float>> told;
+	{
+		_THREAD_SAFE_METHOD_
+		const bool all = refresh_display_changed;
+		refresh_display_changed = false;
+		for (KeyValue<DisplayServerEnums::WindowID, WindowData> &E : windows) {
+			WindowData &wd = E.value;
+			if (!wd.refresh_moved && !all) {
+				continue;
+			}
+			wd.refresh_moved = false;
+			const int screen = window_get_current_screen(E.key);
+			if (screen == wd.refresh_screen && !all) {
+				continue;
+			}
+			wd.refresh_screen = screen;
+			told.push_back(Pair<DisplayServerEnums::WindowID, float>(E.key, screen >= 0 ? screen_get_refresh_rate(screen) : 0.0f));
+		}
+	}
+	for (const Pair<DisplayServerEnums::WindowID, float> &t : told) {
+		rendering_device->screen_set_refresh_rate(t.first, t.second);
+	}
+}
+
 void DisplayServerWindows::process_events() {
 	ERR_FAIL_COND(!Thread::is_main_thread());
 
@@ -4578,6 +4611,8 @@ void DisplayServerWindows::process_events() {
 		DispatchMessageW(&msg);
 	}
 	_THREAD_SAFE_UNLOCK_
+
+	_tell_refresh_rates();
 
 	if (tts) {
 		tts->process_events();
@@ -6693,12 +6728,14 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 		} break;
 
 		case WM_DISPLAYCHANGE: {
+			refresh_display_changed = true; // (the refresh rate may have changed: _tell_refresh_rates)
 			// Update HDR capabilities and reference luminance when display changes.
 			_legacy_update_hdr_output_for_tracked_windows(true);
 		} break;
 
 		case WM_WINDOWPOSCHANGED: {
 			WindowData &window = windows[window_id];
+			window.refresh_moved = true; // (it may be on another screen now: _tell_refresh_rates)
 
 			Vector2i off = (window.multiwindow_fs || (!window.fullscreen && window.borderless && window.maximized)) ? _get_screen_expand_offset(window_get_current_screen(window_id)) : Vector2i();
 			Rect2i window_client_rect;
