@@ -1599,6 +1599,11 @@ Error OS_Windows::create_process(const String &p_path, const List<String> &p_arg
 	return OK;
 }
 
+// The killed process exits with this code (kill-sai-com-erro): nonzero, like a process killed by a
+// signal elsewhere (SIGKILL), so that whoever waits for it does not take the kill for a clean exit.
+// TerminateProcess(h, 0) made a forced kill look like success.
+static constexpr UINT KILLED_EXIT_CODE = 1;
+
 Error OS_Windows::kill(const ProcessID &p_pid) {
 	int ret = 0;
 	MutexLock lock(process_map_mutex);
@@ -1606,14 +1611,14 @@ Error OS_Windows::kill(const ProcessID &p_pid) {
 		const PROCESS_INFORMATION pi = (*process_map)[p_pid].pi;
 		process_map->erase(p_pid);
 
-		ret = TerminateProcess(pi.hProcess, 0);
+		ret = TerminateProcess(pi.hProcess, KILLED_EXIT_CODE);
 
 		CloseHandle(pi.hProcess);
 		CloseHandle(pi.hThread);
 	} else {
 		HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, false, (DWORD)p_pid);
 		if (hProcess != nullptr) {
-			ret = TerminateProcess(hProcess, 0);
+			ret = TerminateProcess(hProcess, KILLED_EXIT_CODE);
 
 			CloseHandle(hProcess);
 		}
