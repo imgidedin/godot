@@ -35,7 +35,9 @@
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/string/string_name.h"
+#include "core/templates/hash_set.h"
 #include "scene/2d/audio_stream_player_2d.h"
 #include "scene/animation/animation_player.h"
 #include "scene/audio/audio_stream_player.h"
@@ -1003,6 +1005,22 @@ bool AnimationMixer::_update_caches() {
 
 	track_count = idx;
 
+	blend_is_local = true;
+	for (const KeyValue<Animation::TrackCacheID, TrackCache *> &K : track_cache) {
+		switch (K.value->type) {
+			case Animation::TYPE_POSITION_3D:
+			case Animation::TYPE_ROTATION_3D:
+			case Animation::TYPE_SCALE_3D:
+			case Animation::TYPE_BLEND_SHAPE:
+			case Animation::TYPE_VALUE:
+			case Animation::TYPE_BEZIER:
+				break;
+			default:
+				blend_is_local = false;
+				break;
+		}
+	}
+
 	cache_valid = true;
 
 	return true;
@@ -1013,18 +1031,45 @@ bool AnimationMixer::_update_caches() {
 /* -------------------------------------------- */
 
 void AnimationMixer::_process_animation(double p_delta, bool p_update_only) {
+	if (_process_begin(p_delta)) {
+		_process_blend(p_delta, p_update_only);
+		_process_end();
+	}
+}
+
+bool AnimationMixer::_process_begin(double p_delta) {
 	_blend_init();
 	if (cache_valid && _blend_pre_process(p_delta, track_count, track_map)) {
-		_blend_capture(p_delta);
-		_blend_calc_total_weight();
-		_blend_process(p_delta, p_update_only);
-		clear_animation_instances();
-		_blend_apply();
-		_blend_post_process();
-		emit_signal(SNAME("mixer_applied"));
-	} else {
-		clear_animation_instances();
+		return true;
 	}
+	clear_animation_instances();
+	return false;
+}
+
+void AnimationMixer::_process_blend(double p_delta, bool p_update_only) {
+	_blend_capture(p_delta);
+	_blend_calc_total_weight();
+	_blend_process(p_delta, p_update_only);
+}
+
+void AnimationMixer::_flush_discrete_sets() {
+	// (moved out first: a setter may advance this mixer again)
+	LocalVector<DiscreteSet> sets = std::move(discrete_sets);
+	discrete_sets.clear();
+	for (const DiscreteSet &d : sets) {
+		Object *t_obj = ObjectDB::get_instance(d.object);
+		if (t_obj) {
+			t_obj->set_indexed(d.subpath, d.value);
+		}
+	}
+}
+
+void AnimationMixer::_process_end() {
+	_flush_discrete_sets();
+	clear_animation_instances();
+	_blend_apply();
+	_blend_post_process();
+	emit_signal(SNAME("mixer_applied"));
 }
 
 Variant AnimationMixer::_post_process_key_value(const Ref<Animation> &p_anim, int p_track, Variant &p_value, ObjectID p_object_id, int p_object_sub_idx) {
@@ -1032,9 +1077,10 @@ Variant AnimationMixer::_post_process_key_value(const Ref<Animation> &p_anim, in
 	switch (p_anim->track_get_type(p_track)) {
 		case Animation::TYPE_POSITION_3D: {
 			if (p_object_sub_idx >= 0) {
-				Skeleton3D *skel = ObjectDB::get_instance<Skeleton3D>(p_object_id);
-				if (skel) {
-					return Vector3(p_value) * skel->get_motion_scale();
+				for (const MotionScale &m : motion_scales) {
+					if (m.skeleton == p_object_id) {
+						return Vector3(p_value) * m.scale;
+					}
 				}
 			}
 			return p_value;
@@ -1048,6 +1094,9 @@ Variant AnimationMixer::_post_process_key_value(const Ref<Animation> &p_anim, in
 
 Variant AnimationMixer::post_process_key_value(const Ref<Animation> &p_anim, int p_track, Variant p_value, ObjectID p_object_id, int p_object_sub_idx) {
 	if (is_GDVIRTUAL_CALL_post_process_key_value) {
+		if (!discrete_sets.is_empty() && GDVIRTUAL_IS_OVERRIDDEN(_post_process_key_value)) {
+			_flush_discrete_sets(); // The script may read the values the earlier discrete keys set.
+		}
 		Variant res;
 		if (GDVIRTUAL_CALL(_post_process_key_value, p_anim, p_track, p_value, p_object_id, p_object_sub_idx, res)) {
 			return res;
@@ -1073,6 +1122,7 @@ void AnimationMixer::_blend_init() {
 	}
 
 	// Init all value/transform/blend/bezier tracks that track_cache has.
+	motion_scales.clear();
 	for (const KeyValue<Animation::TrackCacheID, TrackCache *> &K : track_cache) {
 		TrackCache *track = K.value;
 
@@ -1081,6 +1131,18 @@ void AnimationMixer::_blend_init() {
 		switch (track->type) {
 			case Animation::TYPE_POSITION_3D: {
 				TrackCacheTransform *t = static_cast<TrackCacheTransform *>(track);
+#ifndef _3D_DISABLED
+				if (t->bone_idx >= 0 && (motion_scales.is_empty() || motion_scales[motion_scales.size() - 1].skeleton != t->object_id)) {
+					bool known = false;
+					for (const MotionScale &m : motion_scales) {
+						known = known || m.skeleton == t->object_id;
+					}
+					Skeleton3D *skel = known ? nullptr : ObjectDB::get_instance<Skeleton3D>(t->object_id);
+					if (skel) {
+						motion_scales.push_back({ t->object_id, skel->get_motion_scale() });
+					}
+				}
+#endif // _3D_DISABLED
 				if (track->root_motion) {
 					root_motion_cache.loc = Vector3(0, 0, 0);
 					root_motion_cache.rot = Quaternion(0, 0, 0, 1);
@@ -1673,10 +1735,7 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 							t->use_discrete = true;
 							Variant value = a->track_get_key_value(i, idx);
 							value = post_process_key_value(a, i, value, t->object_id);
-							Object *t_obj = ObjectDB::get_instance(t->object_id);
-							if (t_obj) {
-								t_obj->set_indexed(t->subpath, value);
-							}
+							discrete_sets.push_back({ t->object_id, t->subpath, value });
 						} else {
 							LocalVector<int> indices;
 							a->track_get_key_indices_in_range(i, time, delta, start, end, &indices, looped_flag);
@@ -1684,15 +1743,13 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 								t->use_discrete = true;
 								Variant value = a->track_get_key_value(i, F);
 								value = post_process_key_value(a, i, value, t->object_id);
-								Object *t_obj = ObjectDB::get_instance(t->object_id);
-								if (t_obj) {
-									t_obj->set_indexed(t->subpath, value);
-								}
+								discrete_sets.push_back({ t->object_id, t->subpath, value });
 							}
 						}
 					}
 				} break;
 				case Animation::TYPE_METHOD: {
+					_flush_discrete_sets(); // It may read the values the earlier discrete keys set.
 #ifdef TOOLS_ENABLED
 					if (!can_call) {
 						continue;
@@ -1721,6 +1778,7 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 					}
 				} break;
 				case Animation::TYPE_AUDIO: {
+					_flush_discrete_sets(); // It may read the values the earlier discrete keys set.
 					// The end of audio should be observed even if the blend value is 0, build up the information and store to the cache for that.
 					TrackCacheAudio *t = static_cast<TrackCacheAudio *>(track);
 					Object *t_obj = ObjectDB::get_instance(t->object_id);
@@ -1821,6 +1879,7 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 					}
 				} break;
 				case Animation::TYPE_ANIMATION: {
+					_flush_discrete_sets(); // It may read the values the earlier discrete keys set.
 					if (Math::is_zero_approx(blend)) {
 						continue;
 					}
@@ -2110,7 +2169,96 @@ void AnimationMixer::clear_animation_instances() {
 }
 
 void AnimationMixer::advance(double p_time) {
+	_advance_prepare();
 	_process_animation(p_time);
+}
+
+namespace {
+struct BlendBatch {
+	LocalVector<AnimationMixer *> mixers;
+	LocalVector<double> deltas;
+};
+} //namespace
+
+void AnimationMixer::_blend_batch_task(void *p_userdata, uint32_t p_index) {
+	BlendBatch *batch = static_cast<BlendBatch *>(p_userdata);
+	batch->mixers[p_index]->_process_blend(batch->deltas[p_index], false);
+}
+
+void AnimationMixer::advance_batch(const TypedArray<AnimationMixer> &p_mixers, const PackedFloat64Array &p_deltas) {
+	ERR_FAIL_COND(p_mixers.size() != p_deltas.size());
+	enum Stage : uint8_t {
+		SKIP,
+		BLEND_HERE,
+		BLEND_PARALLEL,
+	};
+	const int64_t n = p_mixers.size();
+	LocalVector<ObjectID> ids;
+	LocalVector<Stage> stage;
+	ids.resize(n);
+	stage.resize(n);
+	HashSet<ObjectID> seen;
+	for (int64_t i = 0; i < n; i++) {
+		const AnimationMixer *m = Object::cast_to<AnimationMixer>(p_mixers[i]);
+		ids[i] = ObjectID();
+		stage[i] = SKIP;
+		ERR_CONTINUE_MSG(!m, "advance_batch: not an AnimationMixer.");
+		ERR_CONTINUE_MSG(seen.has(m->get_instance_id()), "advance_batch: the same mixer twice.");
+		ids[i] = m->get_instance_id();
+		seen.insert(ids[i]);
+	}
+	// Begin, in order (the same calls advance makes before blending). The path of each mixer is chosen here.
+	for (int64_t i = 0; i < n; i++) {
+		AnimationMixer *m = ObjectDB::get_instance<AnimationMixer>(ids[i]);
+		if (!m) {
+			continue;
+		}
+		m->_advance_prepare();
+		if (m->_process_begin(p_deltas[i])) {
+			stage[i] = m->blend_is_local && !GDVIRTUAL_IS_OVERRIDDEN_PTR(m, _post_process_key_value) ? BLEND_PARALLEL : BLEND_HERE;
+			if (stage[i] == BLEND_PARALLEL) {
+				m->is_GDVIRTUAL_CALL_post_process_key_value = false; // No script to ask: the workers never look (reset at the end of the blend).
+			}
+		}
+	}
+	// Blend: the local ones in parallel (each writes only its own state), then the others here, in order.
+	BlendBatch batch;
+	for (int64_t i = 0; i < n; i++) {
+		if (stage[i] == BLEND_PARALLEL) {
+			AnimationMixer *m = ObjectDB::get_instance<AnimationMixer>(ids[i]);
+			if (m) {
+				batch.mixers.push_back(m);
+				batch.deltas.push_back(p_deltas[i]);
+			} else {
+				stage[i] = SKIP;
+			}
+		}
+	}
+	if (batch.mixers.size() > 1) {
+		WorkerThreadPool::GroupID g = WorkerThreadPool::get_singleton()->add_native_group_task(&AnimationMixer::_blend_batch_task, &batch, batch.mixers.size(), -1, true, SNAME("AnimationMixer::advance_batch"));
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(g);
+	} else if (batch.mixers.size() == 1) {
+		_blend_batch_task(&batch, 0);
+	}
+	for (int64_t i = 0; i < n; i++) {
+		if (stage[i] == BLEND_HERE) {
+			AnimationMixer *m = ObjectDB::get_instance<AnimationMixer>(ids[i]);
+			if (m) {
+				m->_process_blend(p_deltas[i], false);
+			} else {
+				stage[i] = SKIP;
+			}
+		}
+	}
+	// End, in order.
+	for (int64_t i = 0; i < n; i++) {
+		if (stage[i] != SKIP) {
+			AnimationMixer *m = ObjectDB::get_instance<AnimationMixer>(ids[i]);
+			if (m) {
+				m->_process_end();
+			}
+		}
+	}
 }
 
 void AnimationMixer::clear_caches() {
@@ -2494,6 +2642,7 @@ void AnimationMixer::_bind_methods() {
 	/* ---- Blending processor ---- */
 	ClassDB::bind_method(D_METHOD("clear_caches"), &AnimationMixer::clear_caches);
 	ClassDB::bind_method(D_METHOD("advance", "delta"), &AnimationMixer::advance);
+	ClassDB::bind_static_method("AnimationMixer", D_METHOD("advance_batch", "mixers", "deltas"), &AnimationMixer::advance_batch);
 	GDVIRTUAL_BIND(_post_process_key_value, "animation", "track", "value", "object_id", "object_sub_idx");
 
 	/* ---- Capture feature ---- */

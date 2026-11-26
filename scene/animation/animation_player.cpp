@@ -713,9 +713,8 @@ void AnimationPlayer::seek(double p_time, bool p_update, bool p_update_only) {
 	seek_internal(p_time, p_update, p_update_only);
 }
 
-void AnimationPlayer::advance(double p_time) {
+void AnimationPlayer::_advance_prepare() {
 	_check_immediately_after_start();
-	AnimationMixer::advance(p_time);
 }
 
 void AnimationPlayer::_check_immediately_after_start() {

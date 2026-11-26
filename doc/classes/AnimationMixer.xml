@@ -44,6 +44,14 @@
 				Manually advance the animations by the specified time (in seconds).
 			</description>
 		</method>
+		<method name="advance_batch" qualifiers="static">
+			<return type="void" />
+			<param index="0" name="mixers" type="AnimationMixer[]" />
+			<param index="1" name="deltas" type="PackedFloat64Array" />
+			<description>
+				Advances each mixer in [param mixers] by the matching time in [param deltas], as [method advance] would, with the stages of all mixers interleaved: all mixers begin first, in order, then blend, then end (apply and emit their signals) in order. A [method AnimationPlayer.play] from a signal handler of one mixer takes effect on the next advance of the others. The blending of the mixers whose animations have only position, rotation, scale, blend shape, value and Bezier tracks (and no script [method _post_process_key_value]) runs on worker threads. A mixer must not be advanced, sought or have its caches rebuilt from a signal handler or a method track while the batch runs. Meant for mixers in [constant ANIMATION_CALLBACK_MODE_PROCESS_MANUAL].
+			</description>
+		</method>
 		<method name="capture">
 			<return type="void" />
 			<param index="0" name="name" type="StringName" />

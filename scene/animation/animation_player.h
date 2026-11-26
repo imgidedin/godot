@@ -140,6 +140,7 @@ private:
 	bool playing = false;
 
 protected:
+	virtual void _advance_prepare() override;
 	bool _set(const StringName &p_name, const Variant &p_value);
 	bool _get(const StringName &p_name, Variant &r_ret) const;
 	virtual void _validate_property(PropertyInfo &p_property) const override;
@@ -244,8 +245,6 @@ public:
 	double get_section_start_time() const;
 	double get_section_end_time() const;
 	bool has_section() const;
-
-	virtual void advance(double p_time) override;
 
 	AnimationPlayer();
 	~AnimationPlayer();

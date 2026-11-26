@@ -139,6 +139,11 @@ protected:
 
 	/* ---- Caches for blending ---- */
 	bool cache_valid = false;
+	// The blend of the track caches (capture, total weight and process) reads the animations and writes only
+	// this mixer's state: no method, audio or animation track (those call into other objects while blending).
+	// Set by _update_caches; advance_batch, which also requires no script _post_process_key_value (checked
+	// at each batch: a script can be set at any time), blends such mixers on worker threads.
+	bool blend_is_local = false;
 	uint64_t setup_pass = 1;
 
 	struct TrackCache {
@@ -304,6 +309,23 @@ protected:
 	};
 
 	RootMotionCache root_motion_cache;
+	// The discrete value keys met while blending, set on their objects in order before anything else can see
+	// them: before a method, audio or animation track or a script _post_process_key_value runs, and when the
+	// advance ends (before _blend_apply). So the blend of the other tracks never touches another object.
+	struct DiscreteSet {
+		ObjectID object;
+		Vector<StringName> subpath;
+		Variant value;
+	};
+	LocalVector<DiscreteSet> discrete_sets;
+	void _flush_discrete_sets();
+	// The motion scale of each skeleton this mixer moves bones of, read once per advance (_blend_init), so
+	// the blend does not look the skeletons up (ObjectDB) for every position key.
+	struct MotionScale {
+		ObjectID skeleton;
+		float scale = 1.0;
+	};
+	LocalVector<MotionScale> motion_scales;
 	AHashMap<Animation::TrackCacheID, TrackCache *, HashHasher> track_cache;
 	AHashMap<Ref<Animation>, LocalVector<TrackCache *>> animation_track_num_to_track_cache;
 	HashSet<TrackCache *> playing_caches;
@@ -364,6 +386,18 @@ protected:
 	virtual Variant _post_process_key_value(const Ref<Animation> &p_anim, int p_track, Variant &p_value, ObjectID p_object_id, int p_object_sub_idx = -1);
 	Variant post_process_key_value(const Ref<Animation> &p_anim, int p_track, Variant p_value, ObjectID p_object_id, int p_object_sub_idx = -1);
 	GDVIRTUAL5RC(Variant, _post_process_key_value, Ref<Animation>, int, Variant, ObjectID, int);
+
+	// One advance in three stages: begin (the caches, the playback state and, for a tree, the graph) and end
+	// (the discrete keys, apply to the targets, post process, signals) on the calling thread; the blend in
+	// between touches only this mixer when blend_is_local. _process_animation runs the three in a row;
+	// advance_batch runs many mixers at once.
+	bool _process_begin(double p_delta);
+	void _process_blend(double p_delta, bool p_update_only);
+	void _process_end();
+	static void _blend_batch_task(void *p_userdata, uint32_t p_index);
+	// Called by advance before processing (AnimationPlayer: right after play, a whole advance of 0 for the
+	// first keys, with its signals).
+	virtual void _advance_prepare() {}
 
 	void _blend_init();
 	virtual bool _blend_pre_process(double p_delta, int p_track_count, const AHashMap<NodePath, int> &p_track_map);
@@ -458,6 +492,12 @@ public:
 	void make_animation_instance(const StringName &p_name, const PlaybackInfo &p_playback_info);
 	void clear_animation_instances();
 	virtual void advance(double p_time);
+	// Advances each mixer by its delta, as advance would, with the blending of the mixers whose blend touches
+	// only themselves in parallel. All begins run first, in order, then the blends, then all ends, in order:
+	// signals of one mixer come after the begins of all (a play() from a handler takes effect next advance).
+	// Between its begin and its end a mixer must not be advanced, sought or have its caches rebuilt by anyone
+	// else (signal handlers, method tracks); a freed one is skipped. Use the manual process mode.
+	static void advance_batch(const TypedArray<AnimationMixer> &p_mixers, const PackedFloat64Array &p_deltas);
 	virtual void clear_caches(); // Must be called by hand if an animation was modified after added.
 
 	/* ---- Capture feature ---- */
