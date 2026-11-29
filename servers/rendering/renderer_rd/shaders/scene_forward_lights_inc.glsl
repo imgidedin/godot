@@ -117,6 +117,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 B, hvec3 T, half anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+		inout hvec3 ambient_light,
+#endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light) {
 #if defined(LIGHT_CODE_USED)
 	// Light is written by the user shader.
@@ -162,6 +165,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	float attenuation_highp = float(attenuation);
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
+#ifdef LIGHT_AMBIENT_USED
+	vec3 ambient_light_highp = vec3(ambient_light);
+#endif
 	bool is_area = false;
 	float area_diffuse = 1.0;
 	float area_specular = 1.0;
@@ -173,6 +179,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	alpha = half(alpha_highp);
 	diffuse_light = hvec3(diffuse_light_highp);
 	specular_light = hvec3(specular_light_highp);
+#ifdef LIGHT_AMBIENT_USED
+	ambient_light = hvec3(ambient_light_highp);
+#endif
 #else // !LIGHT_CODE_USED
 	half NdotL = min(A + dot(N, L), half(1.0));
 	half cNdotV = max(dot(N, V), half(1e-4));
@@ -481,6 +490,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 binormal, hvec3 tangent, half anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+		inout hvec3 ambient_light,
+#endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light) {
 
 	// Omni light attenuation.
@@ -748,6 +760,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_ANISOTROPY_USED
 			binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+			ambient_light,
+#endif
 			diffuse_light,
 			specular_light);
 }
@@ -781,6 +796,9 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 binormal, hvec3 tangent, half anisotropy,
+#endif
+#ifdef LIGHT_AMBIENT_USED
+		inout hvec3 ambient_light,
 #endif
 		inout hvec3 diffuse_light,
 		inout hvec3 specular_light) {
@@ -951,6 +969,9 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			binormal, tangent, anisotropy,
 #endif
 
+#ifdef LIGHT_AMBIENT_USED
+			ambient_light,
+#endif
 			diffuse_light, specular_light);
 }
 
@@ -972,6 +993,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #endif
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 binormal, hvec3 tangent, half anisotropy,
+#endif
+#ifdef LIGHT_AMBIENT_USED
+		inout hvec3 ambient_light,
 #endif
 		inout hvec3 diffuse_light, inout hvec3 specular_light) {
 	half EPSILON = half(1e-7);
@@ -1193,6 +1217,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	float attenuation_highp = float(light_attenuation_ltc);
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
+#ifdef LIGHT_AMBIENT_USED
+	vec3 ambient_light_highp = vec3(ambient_light);
+#endif
 	bool is_directional = false;
 	bool is_area = true;
 	vec3 area_diffuse = ltc_diffuse * ltc_diffuse_tex_color;
@@ -1203,6 +1230,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	alpha = half(alpha_highp);
 	diffuse_light = hvec3(diffuse_light_highp);
 	specular_light = hvec3(specular_light_highp);
+#ifdef LIGHT_AMBIENT_USED
+	ambient_light = hvec3(ambient_light_highp);
+#endif
 
 #else
 	half specular_amount = half(area_lights.data[idx].specular_amount);

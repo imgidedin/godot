@@ -2202,7 +2202,9 @@ void fragment_shader(in SceneData scene_data) {
 		indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // SPECULAR_OCCLUSION_DISABLED
+#ifndef LIGHT_AMBIENT_USED
 		ambient_light *= albedo.rgb;
+#endif // (with AMBIENT_LIGHT, after the lights: light() sees the light, not the color)
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
 #ifdef USE_MULTIVIEW
@@ -2211,7 +2213,11 @@ void fragment_shader(in SceneData scene_data) {
 			vec4 ssil = textureLod(sampler2D(ssil_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0);
 #endif // USE_MULTIVIEW
 			ambient_light *= 1.0 - ssil.a;
+#ifdef LIGHT_AMBIENT_USED
+			ambient_light += ssil.rgb;
+#else
 			ambient_light += ssil.rgb * albedo.rgb;
+#endif
 		}
 
 		//process ssr
@@ -2303,6 +2309,12 @@ void fragment_shader(in SceneData scene_data) {
 
 // LIGHTING
 #if !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
+
+#ifdef LIGHT_AMBIENT_USED
+	// The light() code may change the ambient light (AMBIENT_LIGHT) reaching this pixel; it is
+	// multiplied by the albedo after the lights, like the diffuse light.
+	hvec3 ambient_light_io = hvec3(ambient_light);
+#endif
 
 #ifdef USE_VERTEX_LIGHTING
 	diffuse_light += diffuse_light_interp.rgb;
@@ -2708,6 +2720,9 @@ void fragment_shader(in SceneData scene_data) {
 					binormal,
 					tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+					ambient_light_io,
+#endif
 					diffuse_light,
 					direct_specular_light);
 		}
@@ -2771,6 +2786,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+						ambient_light_io,
+#endif
 						diffuse_light, direct_specular_light);
 			}
 		}
@@ -2831,6 +2849,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
+#endif
+#ifdef LIGHT_AMBIENT_USED
+						ambient_light_io,
 #endif
 						diffuse_light, direct_specular_light);
 			}
@@ -2893,11 +2914,17 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_ANISOTROPY_USED
 						binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+						ambient_light_io,
+#endif
 						diffuse_light, direct_specular_light);
 			}
 		}
 	}
 #endif // !USE_VERTEX_LIGHTING
+#ifdef LIGHT_AMBIENT_USED
+	ambient_light = vec3(ambient_light_io) * albedo.rgb;
+#endif
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
 #ifdef USE_SHADOW_TO_OPACITY

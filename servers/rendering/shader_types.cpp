@@ -229,6 +229,10 @@ ShaderTypes::ShaderTypes() {
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ROUGHNESS"] = constt(ShaderLanguage::TYPE_FLOAT);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["DIFFUSE_LIGHT"] = ShaderLanguage::TYPE_VEC3;
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["SPECULAR_LIGHT"] = ShaderLanguage::TYPE_VEC3;
+	// The ambient (indirect) diffuse light reaching this pixel (sky, GI, SSIL), times AO; like
+	// DIFFUSE_LIGHT, it is multiplied by ALBEDO afterwards. Light code may scale it (e.g. a toon shader
+	// tinting the ambient by its own shadow ramp); each light sees what the previous ones left.
+	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["AMBIENT_LIGHT"] = ShaderLanguage::TYPE_VEC3;
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ALPHA"] = ShaderLanguage::TYPE_FLOAT;
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["SCREEN_UV"] = constt(ShaderLanguage::TYPE_VEC2);
 

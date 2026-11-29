@@ -1876,7 +1876,9 @@ void main() {
 	indirect_specular_light *= specular_occlusion;
 #endif // BENT_NORMAL_MAP_USED
 #endif // USE_SPECULAR_OCCLUSION
+#ifndef LIGHT_AMBIENT_USED
 	ambient_light *= albedo.rgb;
+#endif // (with AMBIENT_LIGHT, after the lights: light() sees the light, not the color)
 
 #endif // !AMBIENT_LIGHT_DISABLED
 
@@ -2174,6 +2176,9 @@ void main() {
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+					ambient_light,
+#endif
 					diffuse_light,
 					direct_specular_light);
 		}
@@ -2210,6 +2215,9 @@ void main() {
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+				ambient_light,
+#endif
 				diffuse_light, direct_specular_light);
 	}
 
@@ -2241,6 +2249,9 @@ void main() {
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
+#endif
+#ifdef LIGHT_AMBIENT_USED
+				ambient_light,
 #endif
 				diffuse_light, direct_specular_light);
 	}
@@ -2274,9 +2285,15 @@ void main() {
 #ifdef LIGHT_ANISOTROPY_USED
 				binormal, tangent, anisotropy,
 #endif
+#ifdef LIGHT_AMBIENT_USED
+				ambient_light,
+#endif
 				diffuse_light, direct_specular_light);
 	}
 #endif // !VERTEX_LIGHTING
+#ifdef LIGHT_AMBIENT_USED
+	ambient_light *= albedo.rgb;
+#endif
 
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 
