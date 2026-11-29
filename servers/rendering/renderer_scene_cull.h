@@ -479,6 +479,11 @@ public:
 
 		uint64_t last_frame_pass;
 
+		// Kept directional splits (DirectionalLight3D.set_split_cache): the frame its transform last
+		// changed, and the kept splits whose still image has it (bit shadow index * 4 + split).
+		uint64_t moved_frame = 0;
+		uint32_t kept_shadow_bits = 0;
+
 		uint64_t version; // changes to this, and changes to base increase version
 
 		InstanceBaseData *base_data = nullptr;
@@ -690,11 +695,15 @@ public:
 	SelfList<InstanceVisibilityNotifierData>::List visible_notifier_list;
 
 	// A directional split kept from an earlier frame (DirectionalLight3D.set_split_cache): its camera
-	// and the box it covers, in the light's axes of then.
+	// and the box it covers, in the light's axes of then. What is kept is the still image: the casters
+	// that stand still (not deformed, not moved for KEPT_STILL_FRAMES), drawn on its turn into the
+	// light storage's kept atlas. Every frame it is copied into the shadow atlas and the casters that
+	// move are drawn over it with this camera, so they never cast a shadow of an earlier frame.
 	struct DirectionalCascadeCache {
 		bool valid = false;
 		Projection projection;
 		Transform3D transform;
+		Vector<Plane> planes; // the box, as culling planes
 		real_t zfar = 0;
 		real_t shadow_texel_size = 0;
 		real_t bias_scale = 0;
@@ -937,6 +946,9 @@ public:
 
 		struct DirectionalShadow {
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+			// kept splits: the casters drawn every frame over the still image (cascade_geometry_instances has
+			// the still ones, when the split is drawn)
+			PagedArray<RenderGeometryInstance *> cascade_moving_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
@@ -955,6 +967,7 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
+					directional_shadows[i].cascade_moving_instances[j].clear();
 				}
 			}
 
@@ -980,6 +993,7 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].reset();
+					directional_shadows[i].cascade_moving_instances[j].reset();
 				}
 			}
 
@@ -1006,6 +1020,7 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
+					directional_shadows[i].cascade_moving_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_moving_instances[j]);
 				}
 			}
 
@@ -1031,6 +1046,7 @@ public:
 			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].set_page_pool(p_geometry_instance_pool);
+					directional_shadows[i].cascade_moving_instances[j].set_page_pool(p_geometry_instance_pool);
 				}
 			}
 
@@ -1053,6 +1069,18 @@ public:
 	// (another viewport) drew the atlas since its light did.
 	uint64_t directional_shadow_generation = 0;
 	int directional_shadow_lights = 0; // lights with directional shadow in this drawing
+	// Kept splits whose still image has a caster that has moved since (bit shadow index * 4 + split):
+	// they are drawn again on the next frame instead of reused. The shadow index is the light's place in
+	// the list of one drawing (one viewport), so this assumes one viewport drawing the directional
+	// shadow: with two, a bit can be taken by the other's light at that index. That is still safe, since
+	// a kept split is only reused if no other drawing used the atlas since (cascade_cache_generation),
+	// but then the still images are not kept at all.
+	uint32_t kept_shadow_moved = 0;
+	// Frames a caster must stand still before it goes into a kept split's still image. Until then it is
+	// drawn every frame. Longer than the gaps of what moves now and then (the life far away is posed
+	// every few frames), so that does not keep going in and out of the still image (each time out
+	// redraws the split).
+	static constexpr uint64_t KEPT_STILL_FRAMES = 30;
 
 	RendererSceneRender::RenderSDFGIData render_sdfgi_data[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;

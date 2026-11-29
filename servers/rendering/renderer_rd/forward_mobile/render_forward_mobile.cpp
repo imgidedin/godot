@@ -807,11 +807,46 @@ void RenderForwardMobile::_pre_opaque_render(RenderDataRD *p_render_data) {
 	if (render_shadows) {
 		RENDER_TIMESTAMP("Render Shadows");
 
+		// Directional splits kept between frames (DirectionalLight3D.set_split_cache, RenderShadowData::Kind):
+		// the still images of those drawn again this frame go into the kept atlas, with the splits that
+		// are not kept; then every kept split's still image is copied into the shadow atlas, and the
+		// casters that move are drawn over it below, with the rest.
+		bool kept_splits = false;
+		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+			kept_splits = kept_splits || p_render_data->render_shadows[p_render_data->directional_shadows[i]].kind != RenderShadowData::DRAW;
+		}
+		if (kept_splits) {
+			light_storage->update_directional_shadow_kept();
+			_render_shadow_begin();
+			for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+				const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+				if (rs.kind != RenderShadowData::KEPT_MOVING) {
+					_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, p_render_data->scene_data->cam_transform, rs.kind == RenderShadowData::KEPT_STILL);
+				}
+			}
+			_render_shadow_process();
+			_render_shadow_end();
+			for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+				const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+				if (rs.kind == RenderShadowData::KEPT_MOVING) {
+					light_storage->directional_shadow_copy_kept(light_storage->light_instance_get_directional_split_rect(rs.light, rs.pass));
+				}
+			}
+		}
+
 		_render_shadow_begin();
 
 		//render directional shadows
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
-			_render_shadow_pass(p_render_data->render_shadows[p_render_data->directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->directional_shadows[i]].pass, p_render_data->render_shadows[p_render_data->directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, true, p_render_data->render_info, p_render_data->scene_data->cam_transform);
+			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+			if (kept_splits && rs.kind != RenderShadowData::KEPT_MOVING) {
+				continue; // (drawn above)
+			}
+			if (rs.kind == RenderShadowData::KEPT_MOVING && rs.instances.size() == 0) {
+				continue; // (the still image alone, copied above)
+			}
+			// the casters that move go over the copied still image, without clearing it
+			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, rs.kind != RenderShadowData::KEPT_MOVING, p_render_data->render_info, p_render_data->scene_data->cam_transform);
 		}
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -1398,7 +1433,7 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
 
 /* these are being called from RendererSceneRenderRD::_pre_opaque_render */
 
-void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Transform3D &p_main_cam_transform) {
+void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Transform3D &p_main_cam_transform, bool p_to_kept) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
@@ -1438,27 +1473,7 @@ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, i
 		light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
 		light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
 
-		atlas_rect = light_storage->light_instance_get_directional_rect(p_light);
-
-		if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
-			atlas_rect.size.width /= 2;
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 1) {
-				atlas_rect.position.x += atlas_rect.size.width;
-			} else if (p_pass == 2) {
-				atlas_rect.position.y += atlas_rect.size.height;
-			} else if (p_pass == 3) {
-				atlas_rect.position += atlas_rect.size;
-			}
-		} else if (light_storage->light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
-			atlas_rect.size.height /= 2;
-
-			if (p_pass == 0) {
-			} else {
-				atlas_rect.position.y += atlas_rect.size.height;
-			}
-		}
+		atlas_rect = light_storage->light_instance_get_directional_split_rect(p_light, p_pass);
 
 		float directional_shadow_size = light_storage->directional_shadow_get_size();
 		Rect2 atlas_rect_norm = atlas_rect;
@@ -1468,7 +1483,8 @@ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, i
 
 		zfar = RSG::light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
 
-		render_fb = light_storage->direction_shadow_get_fb();
+		// (a kept split's still image goes into the kept atlas, at the same place: RenderShadowData::KEPT_STILL)
+		render_fb = p_to_kept ? light_storage->directional_shadow_get_kept_fb() : light_storage->direction_shadow_get_fb();
 		render_texture = RID();
 		flip_y = true;
 

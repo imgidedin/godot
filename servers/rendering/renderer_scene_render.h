@@ -281,8 +281,19 @@ public:
 	virtual void voxel_gi_set_quality(RSE::VoxelGIQuality) = 0;
 
 	struct RenderShadowData {
+		// A directional split kept between frames (DirectionalLight3D.set_split_cache) is drawn in two:
+		// KEPT_STILL, the casters that stand still, into the kept atlas (only on the frames it is drawn
+		// again), and KEPT_MOVING, every frame: the kept atlas copied into the shadow atlas and the casters
+		// that move drawn over it.
+		enum Kind {
+			DRAW,
+			KEPT_STILL,
+			KEPT_MOVING,
+		};
+
 		RID light;
 		int pass = 0;
+		Kind kind = DRAW;
 		PagedArray<RenderGeometryInstance *> instances;
 	};
 

@@ -2802,11 +2802,57 @@ void LightStorage::update_directional_shadow_atlas() {
 		tf.height = directional_shadow.size;
 		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
 
+		tf.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT; // (the kept splits' still images, update_directional_shadow_kept)
+
 		directional_shadow.depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		Vector<RID> fb_tex;
 		fb_tex.push_back(directional_shadow.depth);
 		directional_shadow.fb = RD::get_singleton()->framebuffer_create(fb_tex);
 	}
+}
+
+void LightStorage::update_directional_shadow_kept() {
+	if (directional_shadow.kept.is_null() && directional_shadow.size > 0) {
+		RD::TextureFormat tf;
+		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
+		tf.width = directional_shadow.size;
+		tf.height = directional_shadow.size;
+		tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+
+		directional_shadow.kept = RD::get_singleton()->texture_create(tf, RD::TextureView());
+		RD::get_singleton()->set_resource_name(directional_shadow.kept, "Directional Shadow Kept Splits");
+		Vector<RID> fb_tex;
+		fb_tex.push_back(directional_shadow.kept);
+		directional_shadow.kept_fb = RD::get_singleton()->framebuffer_create(fb_tex);
+	}
+}
+
+Rect2i LightStorage::light_instance_get_directional_split_rect(RID p_light_instance, int p_pass) {
+	Rect2i rect = light_instance_get_directional_rect(p_light_instance);
+	RID base = light_instance_get_base_light(p_light_instance);
+	if (light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS) {
+		rect.size.width /= 2;
+		rect.size.height /= 2;
+		if (p_pass == 1) {
+			rect.position.x += rect.size.width;
+		} else if (p_pass == 2) {
+			rect.position.y += rect.size.height;
+		} else if (p_pass == 3) {
+			rect.position += rect.size;
+		}
+	} else if (light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
+		rect.size.height /= 2;
+		if (p_pass != 0) {
+			rect.position.y += rect.size.height;
+		}
+	}
+	return rect;
+}
+
+void LightStorage::directional_shadow_copy_kept(const Rect2i &p_rect) {
+	ERR_FAIL_COND(directional_shadow.kept.is_null() || directional_shadow.depth.is_null());
+	Vector3 at(p_rect.position.x, p_rect.position.y, 0);
+	RD::get_singleton()->texture_copy(directional_shadow.kept, directional_shadow.depth, at, at, Vector3(p_rect.size.width, p_rect.size.height, 1), 0, 0, 0, 0);
 }
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
 	p_size = Math::nearest_power_of_2_templated(p_size);
@@ -2819,6 +2865,11 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 	directional_shadow.use_16_bits = p_16_bits;
 	directional_shadow.version++; // (the kept splits go with the old atlas)
 
+	if (directional_shadow.kept.is_valid()) {
+		RD::get_singleton()->free_rid(directional_shadow.kept);
+		directional_shadow.kept = RID();
+		directional_shadow.kept_fb = RID();
+	}
 	if (directional_shadow.depth.is_valid()) {
 		RD::get_singleton()->free_rid(directional_shadow.depth);
 		directional_shadow.depth = RID();

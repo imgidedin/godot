@@ -1004,6 +1004,12 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 
 #endif
 	instance->transform = p_transform;
+	if (instance->array_index != -1) { // (a move, not its first placing)
+		// kept directional splits: drawn every frame for a while, and out of any still image that has it
+		instance->moved_frame = RSG::rasterizer->get_frame_number();
+		kept_shadow_moved |= instance->kept_shadow_bits;
+		instance->kept_shadow_bits = 0;
+	}
 	_instance_queue_update(instance, true);
 }
 
@@ -2251,11 +2257,16 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		bool kept = use_cache && i >= cache_from;
 		cull.shadows[p_shadow_index].cascades[i].kept = kept;
 		cull.shadows[p_shadow_index].cascades[i].reuse = false;
-		if (kept && i != turn && light->cascade_cache[i].covers(endpoints, z_vec)) {
-			// reused as drawn: its camera and box of then (the shader reads it with them)
+		uint32_t kept_bit = 1u << (p_shadow_index * 4 + i);
+		bool still_moved = kept_shadow_moved & kept_bit; // a caster of its still image moved
+		kept_shadow_moved &= ~kept_bit;
+		if (kept && i != turn && !still_moved && light->cascade_cache[i].covers(endpoints, z_vec)) {
+			// reused as drawn: its camera and box of then (the shader reads it with them); the casters
+			// that move are drawn over it in that box
 			const DirectionalCascadeCache &cc = light->cascade_cache[i];
 			Cull::Shadow::Cascade &c = cull.shadows[p_shadow_index].cascades[i];
 			c.reuse = true;
+			c.frustum = Frustum(cc.planes);
 			c.projection = cc.projection;
 			c.transform = cc.transform;
 			c.zfar = cc.zfar;
@@ -2418,6 +2429,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				cc.valid = true; // (undone if it does not get drawn: _render_scene)
 				cc.projection = ortho_camera;
 				cc.transform = ortho_transform;
+				cc.planes = light_frustum_planes;
 				cc.zfar = z_max - z_min_cam;
 				cc.shadow_texel_size = radius * 2.0 / texture_size;
 				cc.bias_scale = z_max - z_min_cam;
@@ -3311,19 +3323,38 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
-					if (cull_data.cull->shadows[j].cascades[k].reuse) {
-						continue; // kept from an earlier frame
-					}
+					const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
 					// (a kept split takes every caster in its box, also those the camera does not see a shadow of now)
-					if (!cull_data.cull->shadows[j].cascades[k].kept && !light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+					if (!cascade.kept && !light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
-					if (IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum) && VIS_CHECK) {
+					if (IN_FRUSTUM(cascade.frustum) && VIS_CHECK) {
 						uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 
-						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cull_data.cull->shadows[j].cascades[k].caster_mask)) {
-							cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cascade.caster_mask)) {
 							mesh_visible = true;
+							if (!cascade.kept) {
+								cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+								continue;
+							}
+							// kept split (DirectionalCascadeCache): what moves (deformed by a skeleton or blend
+							// shapes, particles, or moved less than KEPT_STILL_FRAMES ago) is drawn every frame;
+							// what stands still goes into the still image when the split is drawn, and if it is
+							// not in it (it came after), it is drawn every frame until then
+							Instance *ins = idata.instance;
+							uint32_t bit = 1u << (j * 4 + k);
+							bool moving = (idata.flags & InstanceData::FLAG_USES_MESH_INSTANCE) || base_type == RSE::INSTANCE_PARTICLES || ins->moved_frame + KEPT_STILL_FRAMES > frame_number;
+							if (cascade.reuse) {
+								if (moving || !(ins->kept_shadow_bits & bit)) {
+									cull_result.directional_shadows[j].cascade_moving_instances[k].push_back(idata.instance_geometry);
+								}
+							} else if (moving) {
+								ins->kept_shadow_bits &= ~bit;
+								cull_result.directional_shadows[j].cascade_moving_instances[k].push_back(idata.instance_geometry);
+							} else {
+								ins->kept_shadow_bits |= bit;
+								cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+							}
 						}
 					}
 				}
@@ -3559,19 +3590,28 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
-				if (c.reuse) {
-					continue; // kept in the atlas from an earlier frame
-				}
-				if (max_shadows_used == MAX_UPDATE_SHADOWS) {
+				// a kept split takes two: its still image when it is drawn, and the moving casters every frame
+				uint32_t needs = c.kept && !c.reuse ? 2 : 1;
+				if (max_shadows_used + needs > MAX_UPDATE_SHADOWS) {
 					if (c.kept) {
 						static_cast<InstanceLightData *>(cull.shadows[i].instance->base_data)->cascade_cache[j].valid = false; // not drawn
 					}
 					continue;
 				}
-				render_shadow_data[max_shadows_used].light = cull.shadows[i].light_instance;
-				render_shadow_data[max_shadows_used].pass = j;
-				render_shadow_data[max_shadows_used].instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
-				max_shadows_used++;
+				if (!c.reuse) {
+					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
+					shadow_data.light = cull.shadows[i].light_instance;
+					shadow_data.pass = j;
+					shadow_data.kind = c.kept ? RendererSceneRender::RenderShadowData::KEPT_STILL : RendererSceneRender::RenderShadowData::DRAW;
+					shadow_data.instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
+				}
+				if (c.kept) {
+					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
+					shadow_data.light = cull.shadows[i].light_instance;
+					shadow_data.pass = j;
+					shadow_data.kind = RendererSceneRender::RenderShadowData::KEPT_MOVING;
+					shadow_data.instances.merge_unordered(scene_cull_result.directional_shadows[i].cascade_moving_instances[j]);
+				}
 			}
 		}
 		// this drawing of the directional atlas: the kept splits of these lights are in it, and those of
@@ -3802,6 +3842,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	for (uint32_t i = 0; i < max_shadows_used; i++) {
 		render_shadow_data[i].instances.clear();
+		render_shadow_data[i].kind = RendererSceneRender::RenderShadowData::DRAW;
 	}
 	max_shadows_used = 0;
 

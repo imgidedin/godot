@@ -446,6 +446,10 @@ private:
 	struct DirectionalShadow {
 		RID depth;
 		RID fb; //when renderign direct
+		// The still images of the kept splits (DirectionalLight3D.set_split_cache), at the same places as
+		// in depth: copied into it every frame, under the casters that move (RenderShadowData::KEPT_MOVING).
+		RID kept;
+		RID kept_fb;
 
 		int light_count = 0;
 		int size = 0;
@@ -1181,6 +1185,15 @@ public:
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
+	void update_directional_shadow_kept();
+	// One split's place in the directional atlas (and in the kept one), from the light's place in it.
+	Rect2i light_instance_get_directional_split_rect(RID p_light_instance, int p_pass);
+	// A kept split's still image into the directional atlas (the same place in both).
+	void directional_shadow_copy_kept(const Rect2i &p_rect);
+
+	_FORCE_INLINE_ RID directional_shadow_get_kept_fb() {
+		return directional_shadow.kept_fb;
+	}
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;
