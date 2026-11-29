@@ -45,7 +45,7 @@
 	virtual m_r m_type() override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -59,7 +59,7 @@
 	virtual RID m_type##_create() override { \
 		RID ret = server_name->m_type##_allocate(); \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type##_initialize, ret); \
+			command_queue.push_named(#m_type "_initialize", server_name, &ServerName::m_type##_initialize, ret); \
 		} else { \
 			server_name->m_type##_initialize(ret); \
 		} \
@@ -77,7 +77,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -91,7 +91,7 @@
 	virtual void m_type() override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(); \
@@ -101,7 +101,7 @@
 #define FUNC0C(m_type) \
 	virtual void m_type() const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(); \
@@ -112,7 +112,7 @@
 	virtual void m_type() override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -124,7 +124,7 @@
 #define FUNC0SC(m_type) \
 	virtual void m_type() const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -140,7 +140,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -154,7 +154,7 @@
 	virtual m_r m_type(m_arg1 p1) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -168,7 +168,7 @@
 	virtual void m_type(m_arg1 p1) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -180,7 +180,7 @@
 #define FUNC1SC(m_type, m_arg1) \
 	virtual void m_type(m_arg1 p1) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -193,7 +193,7 @@
 	virtual void m_type(m_arg1 p1) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1); \
@@ -203,7 +203,7 @@
 #define FUNC1C(m_type, m_arg1) \
 	virtual void m_type(m_arg1 p1) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1); \
@@ -215,7 +215,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -229,7 +229,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -243,7 +243,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -255,7 +255,7 @@
 #define FUNC2SC(m_type, m_arg1, m_arg2) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -268,7 +268,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2); \
@@ -278,7 +278,7 @@
 #define FUNC2C(m_type, m_arg1, m_arg2) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2); \
@@ -290,7 +290,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -304,7 +304,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -318,7 +318,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -330,7 +330,7 @@
 #define FUNC3SC(m_type, m_arg1, m_arg2, m_arg3) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -343,7 +343,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3); \
@@ -353,7 +353,7 @@
 #define FUNC3C(m_type, m_arg1, m_arg2, m_arg3) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3); \
@@ -365,7 +365,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -379,7 +379,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -393,7 +393,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -405,7 +405,7 @@
 #define FUNC4SC(m_type, m_arg1, m_arg2, m_arg3, m_arg4) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -418,7 +418,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4); \
@@ -428,7 +428,7 @@
 #define FUNC4C(m_type, m_arg1, m_arg2, m_arg3, m_arg4) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4); \
@@ -440,7 +440,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -454,7 +454,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -468,7 +468,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -480,7 +480,7 @@
 #define FUNC5SC(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -493,7 +493,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5); \
@@ -503,7 +503,7 @@
 #define FUNC5C(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5); \
@@ -515,7 +515,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -529,7 +529,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -543,7 +543,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -555,7 +555,7 @@
 #define FUNC6SC(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -568,7 +568,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6); \
@@ -578,7 +578,7 @@
 #define FUNC6C(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6); \
@@ -590,7 +590,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -604,7 +604,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -618,7 +618,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -630,7 +630,7 @@
 #define FUNC7SC(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6, m_arg7) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -643,7 +643,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7); \
@@ -653,7 +653,7 @@
 #define FUNC7C(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6, m_arg7) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7); \
@@ -665,7 +665,7 @@
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7, p8); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -679,7 +679,7 @@
 	virtual m_r m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8) const override { \
 		if (ASYNC_COND_PUSH_AND_RET) { \
 			m_r ret; \
-			command_queue.push_and_ret(server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_and_ret_named(#m_type, server_name, &ServerName::m_type, &ret, p1, p2, p3, p4, p5, p6, p7, p8); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 			return ret; \
@@ -693,7 +693,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -705,7 +705,7 @@
 #define FUNC8SC(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6, m_arg7, m_arg8) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8) const override { \
 		if (ASYNC_COND_PUSH_AND_SYNC) { \
-			command_queue.push_and_sync(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_and_sync_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
 			SYNC_DEBUG \
 			MAIN_THREAD_SYNC_CHECK \
 		} else { \
@@ -718,7 +718,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8); \
@@ -728,7 +728,7 @@
 #define FUNC8C(m_type, m_arg1, m_arg2, m_arg3, m_arg4, m_arg5, m_arg6, m_arg7, m_arg8) \
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8) const override { \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8); \
@@ -739,7 +739,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9); \
@@ -750,7 +750,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10); \
@@ -761,7 +761,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10, m_arg11 p11) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11); \
@@ -772,7 +772,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10, m_arg11 p11, m_arg12 p12) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12); \
@@ -783,7 +783,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10, m_arg11 p11, m_arg12 p12, m_arg13 p13) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13); \
@@ -794,7 +794,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10, m_arg11 p11, m_arg12 p12, m_arg13 p13, m_arg14 p14) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14); \
@@ -805,7 +805,7 @@
 	virtual void m_type(m_arg1 p1, m_arg2 p2, m_arg3 p3, m_arg4 p4, m_arg5 p5, m_arg6 p6, m_arg7 p7, m_arg8 p8, m_arg9 p9, m_arg10 p10, m_arg11 p11, m_arg12 p12, m_arg13 p13, m_arg14 p14, m_arg15 p15) override { \
 		WRITE_ACTION \
 		if (ASYNC_COND_PUSH) { \
-			command_queue.push(server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15); \
+			command_queue.push_named(#m_type, server_name, &ServerName::m_type, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15); \
 		} else { \
 			command_queue.flush_if_pending(); \
 			server_name->m_type(p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15); \

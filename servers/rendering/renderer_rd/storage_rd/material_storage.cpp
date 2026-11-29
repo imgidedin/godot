@@ -30,6 +30,8 @@
 
 #include "material_storage.h"
 
+#include "core/profiling/profiling.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
@@ -1867,6 +1869,10 @@ void MaterialStorage::global_shader_parameter_set(const StringName &p_name, cons
 			_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
 		} else {
 			//texture
+#if defined(GODOT_USE_PERFETTO)
+			// (the flight recorder: a texture global queues every material that reads it)
+			TRACE_EVENT("godot", "global_shader_parameter_set: texture", "name", String(p_name).utf8().get_data(), "materials", (int64_t)gv.texture_materials.size());
+#endif
 			MaterialStorage *material_storage = MaterialStorage::get_singleton();
 			for (const RID &E : gv.texture_materials) {
 				Material *material = material_storage->get_material(E);

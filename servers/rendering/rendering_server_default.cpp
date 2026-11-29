@@ -54,15 +54,25 @@ void RenderingServerDefault::_free(RID p_rid) {
 	if (unlikely(p_rid.is_null())) {
 		return;
 	}
-	if (RSG::utilities->free(p_rid)) {
-		return;
+	{
+		GodotProfileZone("free: utilities");
+		if (RSG::utilities->free(p_rid)) {
+			return;
+		}
 	}
-	if (RSG::canvas->free(p_rid)) {
-		return;
+	{
+		GodotProfileZone("free: canvas");
+		if (RSG::canvas->free(p_rid)) {
+			return;
+		}
 	}
-	if (RSG::viewport->free(p_rid)) {
-		return;
+	{
+		GodotProfileZone("free: viewport");
+		if (RSG::viewport->free(p_rid)) {
+			return;
+		}
 	}
+	GodotProfileZone("free: scene");
 	if (RSG::scene->free(p_rid)) {
 		return;
 	}
@@ -316,8 +326,8 @@ void RenderingServerDefault::init() {
 		DisplayServer::get_singleton()->release_rendering_thread();
 		WorkerThreadPool::TaskID tid = WorkerThreadPool::get_singleton()->add_task(callable_mp(this, &RenderingServerDefault::_thread_loop), true, "Rendering Server pump task", true);
 		command_queue.set_pump_task_id(tid);
-		command_queue.push(this, &RenderingServerDefault::_assign_mt_ids, tid);
-		command_queue.push_and_sync(this, &RenderingServerDefault::_init);
+		command_queue.push_named("RenderingServerDefault::_assign_mt_ids", this, &RenderingServerDefault::_assign_mt_ids, tid);
+		command_queue.push_and_sync_named("RenderingServerDefault::_init", this, &RenderingServerDefault::_init);
 		DEV_ASSERT(server_task_id == tid);
 	} else {
 		server_thread = Thread::MAIN_ID;
@@ -327,8 +337,8 @@ void RenderingServerDefault::init() {
 
 void RenderingServerDefault::finish() {
 	if (create_thread) {
-		command_queue.push(this, &RenderingServerDefault::_finish);
-		command_queue.push(this, &RenderingServerDefault::_thread_exit);
+		command_queue.push_named("RenderingServerDefault::_finish", this, &RenderingServerDefault::_finish);
+		command_queue.push_named("RenderingServerDefault::_thread_exit", this, &RenderingServerDefault::_thread_exit);
 		if (server_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(server_task_id);
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
@@ -485,7 +495,7 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// The frame's index goes with it to the render thread (latency markers).
 	const uint64_t frame = Engine::get_singleton()->get_frames_drawn();
 	if (create_thread) {
-		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step, frame);
+		command_queue.push_named("RenderingServerDefault::_draw", this, &RenderingServerDefault::_draw, p_present, frame_step, frame);
 	} else {
 		_draw(p_present, frame_step, frame);
 	}

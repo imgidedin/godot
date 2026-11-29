@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "texture_storage.h"
+#include "core/profiling/profiling.h"
 
 #include "core/config/engine.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
@@ -782,18 +783,23 @@ void TextureStorage::_tex_blit_shader_free() {
 
 bool TextureStorage::free(RID p_rid) {
 	if (owns_texture(p_rid)) {
+		GodotProfileZone("free: texture_free");
 		texture_free(p_rid);
 		return true;
 	} else if (owns_canvas_texture(p_rid)) {
+		GodotProfileZone("free: canvas_texture_free");
 		canvas_texture_free(p_rid);
 		return true;
 	} else if (owns_decal(p_rid)) {
+		GodotProfileZone("free: decal_free");
 		decal_free(p_rid);
 		return true;
 	} else if (owns_decal_instance(p_rid)) {
+		GodotProfileZone("free: decal_instance_free");
 		decal_instance_free(p_rid);
 		return true;
 	} else if (owns_render_target(p_rid)) {
+		GodotProfileZone("free: render_target_free");
 		render_target_free(p_rid);
 		return true;
 	}

@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "mesh_storage.h"
+#include "core/profiling/profiling.h"
 
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server.h"
@@ -202,15 +203,19 @@ MeshStorage::~MeshStorage() {
 
 bool MeshStorage::free(RID p_rid) {
 	if (owns_mesh(p_rid)) {
+		GodotProfileZone("free: mesh_free");
 		mesh_free(p_rid);
 		return true;
 	} else if (owns_mesh_instance(p_rid)) {
+		GodotProfileZone("free: mesh_instance_free");
 		mesh_instance_free(p_rid);
 		return true;
 	} else if (owns_multimesh(p_rid)) {
+		GodotProfileZone("free: multimesh_free");
 		multimesh_free(p_rid);
 		return true;
 	} else if (owns_skeleton(p_rid)) {
+		GodotProfileZone("free: skeleton_free");
 		skeleton_free(p_rid);
 		return true;
 	}

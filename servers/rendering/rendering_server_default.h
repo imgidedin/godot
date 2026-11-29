@@ -139,7 +139,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret); \
 		} \
 		return ret; \
 	}
@@ -150,7 +150,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1); \
 		} \
 		return ret; \
 	}
@@ -161,7 +161,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2); \
 		} \
 		return ret; \
 	}
@@ -172,7 +172,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2, p3); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3); \
 		} \
 		return ret; \
 	}
@@ -183,7 +183,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2, p3, p4); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4); \
 		} \
 		return ret; \
 	}
@@ -194,7 +194,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2, p3, p4, p5); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4, p5); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4, p5); \
 		} \
 		return ret; \
 	}
@@ -205,7 +205,7 @@ public:
 		if (Thread::get_caller_id() == server_thread || RSG::rasterizer->can_create_resources_async()) { \
 			RSG::texture_storage->m_type##_initialize(ret, p1, p2, p3, p4, p5, p6); \
 		} else { \
-			command_queue.push(RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4, p5, p6); \
+			command_queue.push_named(#m_type "_initialize", RSG::texture_storage, &RendererTextureStorage::m_type##_initialize, ret, p1, p2, p3, p4, p5, p6); \
 		} \
 		return ret; \
 	}
@@ -280,7 +280,7 @@ public:
 		if (Thread::get_caller_id() == server_thread) {
 			RSG::material_storage->shader_initialize(ret, false);
 		} else {
-			command_queue.push(RSG::material_storage, &ServerName::shader_initialize, ret, false);
+			command_queue.push_named("RendererMaterialStorage::shader_initialize", RSG::material_storage, &ServerName::shader_initialize, ret, false);
 		}
 		return ret;
 	}
@@ -297,9 +297,9 @@ public:
 			RSG::material_storage->shader_set_path_hint(shader, p_path_hint);
 			RSG::material_storage->shader_set_code(shader, p_code);
 		} else {
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::shader_initialize, shader, false);
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::shader_set_code, shader, p_code);
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::shader_set_path_hint, shader, p_path_hint);
+			command_queue.push_named("RendererMaterialStorage::shader_initialize", RSG::material_storage, &RendererMaterialStorage::shader_initialize, shader, false);
+			command_queue.push_named("RendererMaterialStorage::shader_set_code", RSG::material_storage, &RendererMaterialStorage::shader_set_code, shader, p_code);
+			command_queue.push_named("RendererMaterialStorage::shader_set_path_hint", RSG::material_storage, &RendererMaterialStorage::shader_set_path_hint, shader, p_path_hint);
 		}
 
 		return shader;
@@ -334,10 +334,10 @@ public:
 			RSG::material_storage->material_set_render_priority(material, p_render_priority);
 			RSG::material_storage->material_set_shader(material, p_shader);
 		} else {
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::material_initialize, material);
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::material_set_next_pass, material, p_next_pass);
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::material_set_render_priority, material, p_render_priority);
-			command_queue.push(RSG::material_storage, &RendererMaterialStorage::material_set_shader, material, p_shader);
+			command_queue.push_named("RendererMaterialStorage::material_initialize", RSG::material_storage, &RendererMaterialStorage::material_initialize, material);
+			command_queue.push_named("RendererMaterialStorage::material_set_next_pass", RSG::material_storage, &RendererMaterialStorage::material_set_next_pass, material, p_next_pass);
+			command_queue.push_named("RendererMaterialStorage::material_set_render_priority", RSG::material_storage, &RendererMaterialStorage::material_set_render_priority, material, p_render_priority);
+			command_queue.push_named("RendererMaterialStorage::material_set_shader", RSG::material_storage, &RendererMaterialStorage::material_set_shader, material, p_shader);
 		}
 
 		return material;
@@ -375,12 +375,12 @@ public:
 			}
 			RSG::scene->mesh_generate_pipelines(mesh, using_server_thread);
 		} else {
-			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
-			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
+			command_queue.push_named("RendererMeshStorage::mesh_initialize", RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
+			command_queue.push_named("RendererMeshStorage::mesh_set_blend_shape_count", RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
-				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, p_surfaces[i]);
+				command_queue.push_named("RendererMeshStorage::mesh_add_surface", RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, p_surfaces[i]);
 			}
-			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true);
+			command_queue.push_named("RenderingMethod::mesh_generate_pipelines", RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true);
 		}
 
 		return mesh;
@@ -1191,7 +1191,7 @@ public:
 			command_queue.flush_if_pending();
 			_free(p_rid);
 		} else {
-			command_queue.push(this, &RenderingServerDefault::_free, p_rid);
+			command_queue.push_named("RenderingServerDefault::_free", this, &RenderingServerDefault::_free, p_rid);
 		}
 	}
 
@@ -1220,7 +1220,7 @@ public:
 			command_queue.flush_if_pending();
 			p_callable.call();
 		} else {
-			command_queue.push(this, &RenderingServerDefault::_call_on_render_thread, p_callable);
+			command_queue.push_named("RenderingServerDefault::_call_on_render_thread", this, &RenderingServerDefault::_call_on_render_thread, p_callable);
 		}
 	}
 

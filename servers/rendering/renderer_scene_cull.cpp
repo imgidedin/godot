@@ -30,6 +30,8 @@
 
 #include "renderer_scene_cull.h"
 
+#include "core/profiling/profiling.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
@@ -4444,11 +4446,22 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 }
 
 void RendererSceneCull::update_dirty_instances() const {
-	while (_instance_update_list.first()) {
-		_update_dirty_instance(_instance_update_list.first()->self());
+	{
+#if defined(GODOT_USE_PERFETTO)
+		// (the flight recorder: how many instances each call updates)
+		int64_t count = 0;
+		for (const SelfList<Instance> *E = _instance_update_list.first(); E; E = E->next()) {
+			count++;
+		}
+		TRACE_EVENT("godot", "update_dirty_instances: instances", "count", count);
+#endif
+		while (_instance_update_list.first()) {
+			_update_dirty_instance(_instance_update_list.first()->self());
+		}
 	}
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.
+	GodotProfileZone("update_dirty_instances: update_dirty_resources");
 	RSG::utilities->update_dirty_resources();
 }
 
@@ -4514,16 +4527,23 @@ bool RendererSceneCull::free(RID p_rid) {
 		if (instance->update_item.in_list()) {
 			_instance_update_list.remove(&instance->update_item);
 		}
-		update_dirty_instances();
+		{
+			GodotProfileZone("free instance: update_dirty_instances");
+			update_dirty_instances();
+		}
 
+		GodotProfileZoneGroupedFirst(fi, "free instance: set_scenario");
 		instance_geometry_set_lightmap(p_rid, RID(), Rect2(), 0);
 		instance_set_scenario(p_rid, RID());
+		GodotProfileZoneGrouped(fi, "free instance: set_base");
 		instance_set_base(p_rid, RID());
+		GodotProfileZoneGroupedEndEarly(fi, "free instance: set_base");
 		instance_geometry_set_material_override(p_rid, RID());
 		instance_geometry_set_material_overlay(p_rid, RID());
 		instance_attach_skeleton(p_rid, RID());
 
 		instance->instance_uniforms.free(instance->self);
+		GodotProfileZone("free instance: update_dirty_instances (depois)");
 		update_dirty_instances(); //in case something changed this
 
 		instance_owner.free(p_rid);

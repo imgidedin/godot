@@ -7636,6 +7636,7 @@ bool RenderingDevice::_dependencies_make_mutable(RID p_id, RDG::ResourceTracker 
 /**************************/
 
 void RenderingDevice::free_rid(RID p_rid) {
+	GodotProfileZone("RD::free_rid");
 	ERR_RENDER_THREAD_GUARD();
 
 	_free_dependencies(p_rid); // Recursively erase dependencies first, to avoid potential API problems.
@@ -7643,6 +7644,7 @@ void RenderingDevice::free_rid(RID p_rid) {
 }
 
 void RenderingDevice::_free_internal(RID p_id) {
+	GodotProfileZone("RD::_free_internal");
 #ifdef DEV_ENABLED
 	String resource_name;
 	if (resource_names.has(p_id)) {

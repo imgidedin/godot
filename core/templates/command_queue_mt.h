@@ -33,6 +33,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
+#include "core/profiling/profiling.gen.h" // IWYU pragma: keep. (GODOT_USE_PERFETTO: command names only in the profiler build)
 #include "core/templates/local_vector.h"
 #include "core/templates/simple_type.h"
 #include "core/templates/tuple.h"
@@ -43,6 +44,12 @@ class CommandQueueMT {
 
 	struct CommandBase {
 		bool sync = false;
+#if defined(GODOT_USE_PERFETTO)
+		// The name of the server method this command runs (push_named: the FUNC macros of
+		// servers/server_wrap_mt_common.h), for the profiler's span of the call (_call); null if unnamed.
+		// Only in the profiler build: the game's commands keep their size.
+		const char *name = nullptr;
+#endif
 		virtual void call() = 0;
 		virtual ~CommandBase() = default;
 
@@ -120,7 +127,7 @@ class CommandQueueMT {
 	std::atomic<bool> pending{ false };
 
 	template <typename T, typename... Args>
-	_FORCE_INLINE_ void create_command(Args &&...p_args) {
+	_FORCE_INLINE_ CommandBase *create_command(Args &&...p_args) {
 		// alloc size is size+T+safeguard
 		constexpr uint64_t alloc_size = ((sizeof(T) + 8U - 1U) & ~(8U - 1U));
 		static_assert(alloc_size < UINT32_MAX, "Type too large to fit in the command queue.");
@@ -131,12 +138,19 @@ class CommandQueueMT {
 		void *cmd = &command_mem[size + sizeof(uint64_t)];
 		memnew_placement(cmd, T(std::forward<Args>(p_args)...));
 		pending.store(true);
+		return reinterpret_cast<CommandBase *>(cmd);
 	}
 
 	template <typename T, bool NeedsSync, typename... Args>
-	_FORCE_INLINE_ void _push_internal(Args &&...args) {
+	_FORCE_INLINE_ void _push_internal(const char *p_name, Args &&...args) {
 		MutexLock mlock(mutex);
-		create_command<T>(std::forward<Args>(args)...);
+		CommandBase *cmd = create_command<T>(std::forward<Args>(args)...);
+#if defined(GODOT_USE_PERFETTO)
+		cmd->name = p_name;
+#else
+		(void)cmd;
+		(void)p_name;
+#endif
 
 		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
@@ -189,7 +203,7 @@ class CommandQueueMT {
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
 
 			lock.temp_unlock();
-			cmd_local->call();
+			_call(cmd_local);
 			lock.temp_relock();
 
 			if (unlikely(cmd_local->sync)) {
@@ -225,13 +239,20 @@ class CommandQueueMT {
 
 	void _no_op() {}
 
+	// Runs the command; in the profiler build, inside a span with its name (command_queue_mt.cpp).
+#if defined(GODOT_USE_PERFETTO)
+	static void _call(CommandBase *p_cmd);
+#else
+	_FORCE_INLINE_ static void _call(CommandBase *p_cmd) { p_cmd->call(); }
+#endif
+
 public:
 	template <typename T, typename M, typename... Args>
 	void push(T *p_instance, M p_method, Args &&...p_args) {
 		// Standard command, no sync.
 		using CommandType = Command<T, M, false, Args...>;
 		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
-		_push_internal<CommandType, false>(p_instance, p_method, std::forward<Args>(p_args)...);
+		_push_internal<CommandType, false>(nullptr, p_instance, p_method, std::forward<Args>(p_args)...);
 	}
 
 	template <typename T, typename M, typename... Args>
@@ -239,7 +260,7 @@ public:
 		// Standard command, sync.
 		using CommandType = Command<T, M, true, Args...>;
 		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
-		_push_internal<CommandType, true>(p_instance, p_method, std::forward<Args>(p_args)...);
+		_push_internal<CommandType, true>(nullptr, p_instance, p_method, std::forward<Args>(p_args)...);
 	}
 
 	template <typename T, typename M, typename R, typename... Args>
@@ -247,7 +268,29 @@ public:
 		// Command with return value, sync.
 		using CommandType = CommandRet<T, M, R, Args...>;
 		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
-		_push_internal<CommandType, true>(p_instance, p_method, r_ret, std::forward<Args>(p_args)...);
+		_push_internal<CommandType, true>(nullptr, p_instance, p_method, r_ret, std::forward<Args>(p_args)...);
+	}
+
+	// The same, with the name of the method for the profiler (CommandBase::name): a string literal.
+	template <typename T, typename M, typename... Args>
+	void push_named(const char *p_name, T *p_instance, M p_method, Args &&...p_args) {
+		using CommandType = Command<T, M, false, Args...>;
+		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
+		_push_internal<CommandType, false>(p_name, p_instance, p_method, std::forward<Args>(p_args)...);
+	}
+
+	template <typename T, typename M, typename... Args>
+	void push_and_sync_named(const char *p_name, T *p_instance, M p_method, Args... p_args) {
+		using CommandType = Command<T, M, true, Args...>;
+		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
+		_push_internal<CommandType, true>(p_name, p_instance, p_method, std::forward<Args>(p_args)...);
+	}
+
+	template <typename T, typename M, typename R, typename... Args>
+	void push_and_ret_named(const char *p_name, T *p_instance, M p_method, R *r_ret, Args... p_args) {
+		using CommandType = CommandRet<T, M, R, Args...>;
+		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
+		_push_internal<CommandType, true>(p_name, p_instance, p_method, r_ret, std::forward<Args>(p_args)...);
 	}
 
 	_FORCE_INLINE_ void flush_if_pending() {
