@@ -198,7 +198,6 @@ private:
 		ThreadLoadTask *parent_task = nullptr;
 		HashSet<String> sub_tasks;
 
-		bool awaited : 1; // If it's in the pool, this helps not awaiting from more than one dependent thread.
 		bool need_wait : 1;
 		bool in_progress_check : 1; // Measure against recursion cycles in progress reporting. Cycles are not expected, but can happen due to how it's currently implemented.
 		bool use_sub_threads : 1;
@@ -214,7 +213,6 @@ private:
 		LocalVector<ResourceChangedConnection> resource_changed_connections;
 
 		ThreadLoadTask() :
-				awaited(false),
 				need_wait(true),
 				in_progress_check(false),
 				use_sub_threads(false),

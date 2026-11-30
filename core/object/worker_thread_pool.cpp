@@ -167,6 +167,10 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 				threads[i].signaled = true;
 			}
 		}
+		if (p_task->discard_on_completion && !p_task->waiting_pool && !p_task->waiting_user) {
+			tasks.erase(p_task->self);
+			task_allocator.free(p_task);
+		}
 	}
 
 #ifdef THREADS_ENABLED
@@ -351,11 +355,11 @@ bool WorkerThreadPool::_try_promote_low_priority_task() {
 	}
 }
 
-WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority, const String &p_description) {
-	return _add_task(Callable(), p_func, p_userdata, nullptr, p_high_priority, p_description);
+WorkerThreadPool::TaskID WorkerThreadPool::add_native_task(void (*p_func)(void *), void *p_userdata, bool p_high_priority, const String &p_description, bool p_discard_on_completion) {
+	return _add_task(Callable(), p_func, p_userdata, nullptr, p_high_priority, p_description, false, p_discard_on_completion);
 }
 
-WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task) {
+WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable, void (*p_func)(void *), void *p_userdata, BaseTemplateUserdata *p_template_userdata, bool p_high_priority, const String &p_description, bool p_pump_task, bool p_discard_on_completion) {
 	MutexLock<BinaryMutex> lock(task_mutex);
 
 	// Get a free task
@@ -368,6 +372,7 @@ WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable,
 	task->description = p_description;
 	task->template_userdata = p_template_userdata;
 	task->is_pump_task = p_pump_task;
+	task->discard_on_completion = p_discard_on_completion;
 	tasks.insert(id, task);
 
 #ifdef THREADS_ENABLED
