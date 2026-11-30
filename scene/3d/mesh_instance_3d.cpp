@@ -182,6 +182,12 @@ void MeshInstance3D::set_blend_shape_value(int p_blend_shape, float p_value) {
 }
 
 void MeshInstance3D::_resolve_skeleton_path() {
+	if (external_skeleton.is_valid()) {
+		// The owner of the external skeleton writes its bones to the RenderingServer directly.
+		skin_ref = Ref<SkinReference>();
+		RenderingServer::get_singleton()->instance_attach_skeleton(get_instance(), external_skeleton);
+		return;
+	}
 	Ref<SkinReference> new_skin_reference;
 
 	if (!skeleton_path.is_empty()) {
@@ -222,6 +228,18 @@ Ref<Skin> MeshInstance3D::get_skin() const {
 
 Ref<SkinReference> MeshInstance3D::get_skin_reference() const {
 	return skin_ref;
+}
+
+void MeshInstance3D::set_external_skeleton(RID p_skeleton) {
+	external_skeleton = p_skeleton;
+	if (!is_inside_tree()) {
+		return;
+	}
+	_resolve_skeleton_path();
+}
+
+RID MeshInstance3D::get_external_skeleton() const {
+	return external_skeleton;
 }
 
 void MeshInstance3D::set_skeleton_path(const NodePath &p_skeleton) {

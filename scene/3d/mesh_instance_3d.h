@@ -50,6 +50,9 @@ protected:
 	Ref<Skin> skin_internal;
 	Ref<SkinReference> skin_ref;
 	NodePath skeleton_path;
+	// A RenderingServer skeleton whose bones are written directly by its owner (e.g. a cloth
+	// simulation); while valid, it replaces the skin + skeleton pair.
+	RID external_skeleton;
 
 	LocalVector<float> blend_shape_tracks;
 	HashMap<StringName, int> blend_shape_properties;
@@ -88,6 +91,9 @@ public:
 	NodePath get_skeleton_path();
 
 	Ref<SkinReference> get_skin_reference() const;
+
+	void set_external_skeleton(RID p_skeleton);
+	RID get_external_skeleton() const;
 
 	int get_blend_shape_count() const;
 	int find_blend_shape_by_name(const StringName &p_name);
