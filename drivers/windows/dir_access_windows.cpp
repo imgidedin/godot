@@ -337,6 +337,12 @@ Error DirAccessWindows::rename(String p_path, String p_new_path) {
 		return MoveFileW((LPCWSTR)tmpfile_utf16.get_data(), (LPCWSTR)(new_path.utf16().get_data())) != 0 ? OK : FAILED;
 
 	} else {
+		if (file_exists(path)) {
+			// A file replaces the one at the new path in one step (no moment without either), and the
+			// rename is on disk when this returns: writing to a temporary file and renaming it over the
+			// old one is then atomic (saves, caches).
+			return MoveFileExW((LPCWSTR)(path.utf16().get_data()), (LPCWSTR)(new_path.utf16().get_data()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0 ? OK : FAILED;
+		}
 		if (file_exists(new_path)) {
 			if (remove(new_path) != OK) {
 				return FAILED;

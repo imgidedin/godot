@@ -538,6 +538,9 @@
 			Specifies the maximum number of log files allowed (used for rotation). Set to [code]1[/code] to disable log file rotation.
 			If the [code]--log-file &lt;file&gt;[/code] [url=$DOCS_URL/tutorials/editor/command_line_tutorial.html]command line argument[/url] is used, log rotation is always disabled.
 		</member>
+		<member name="debug/file_logging/max_log_size_mb" type="float" setter="" getter="" default="0.0">
+			Maximum size of the log file, in MiB: a safety net for what is not caught by counting repeated errors. In the last 256 KiB (or the last quarter, if smaller) only errors are written; at the limit one last line says so and nothing more is written to the file, except a crash report, which is always written whole. [code]0[/code] means no limit. Independently of this, the same error or warning (same origin and text) is written to the file once and then only counted, with a line at 10, 100, 1000... repeats.
+		</member>
 		<member name="debug/gdscript/warnings/assert_always_false" type="int" setter="" getter="" default="1">
 			When set to [b]Warn[/b] or [b]Error[/b], produces a warning or an error respectively when an [code]assert[/code] call always evaluates to [code]false[/code].
 		</member>
@@ -3366,6 +3369,9 @@
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/save_while_running" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the pipeline cache is saved while the project runs, each time it grows by [member rendering/rendering_device/pipeline_cache/save_chunk_size_mb]. If [code]false[/code], it is saved only when the project closes. Every save rewrites the whole file.
 		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.

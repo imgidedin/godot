@@ -8681,7 +8681,7 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 
 		if (p_closing) {
 			must_save = difference > 0;
-		} else {
+		} else if (GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_while_running")) {
 			float save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
 			must_save = difference > 0 && difference / (1024.0f * 1024.0f) >= save_interval;
 		}
@@ -8712,9 +8712,23 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
 
-	Ref<FileAccess> f = FileAccess::open(self->pipeline_cache_file_path, FileAccess::WRITE, nullptr);
-	if (f.is_valid()) {
-		f->store_buffer(cache_blob);
+	// Written next to it and then renamed over it (DirAccess::rename replaces in one step): closing (or
+	// crashing) in the middle of the write leaves the previous cache whole instead of a truncated one.
+	// The temporary name has the process id: two instances never write the same one.
+	const String temp_path = self->pipeline_cache_file_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+	Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE, nullptr);
+	if (f.is_null()) {
+		return;
+	}
+	f->store_buffer(cache_blob);
+	const bool written = f->get_error() == OK;
+	f.unref();
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_USERDATA);
+	if (written && da.is_valid() && da->rename(temp_path, self->pipeline_cache_file_path) == OK) {
+		return;
+	}
+	if (da.is_valid()) {
+		da->remove(temp_path);
 	}
 }
 

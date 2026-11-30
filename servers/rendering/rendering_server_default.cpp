@@ -344,6 +344,13 @@ void RenderingServerDefault::finish() {
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		server_thread = Thread::MAIN_ID;
+		// The render thread is gone: the main RD goes back to this thread (the reverse of
+		// _assign_mt_ids). Without this, its finalize (from the display server, on this thread) failed
+		// the render thread guard: nothing was freed and the pipeline cache was never saved on exit.
+		RenderingDevice *rd = RenderingDevice::get_singleton();
+		if (rd) {
+			rd->make_current();
+		}
 	} else {
 		_finish();
 	}

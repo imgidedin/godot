@@ -34,7 +34,9 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/script_backtrace.h"
+#include "core/os/os.h"
 #include "core/os/time.h"
+#include "core/templates/hashfuncs.h"
 #include "core/templates/rb_set.h"
 
 #include "modules/modules_enabled.gen.h" // For regex.
@@ -55,6 +57,10 @@ bool Logger::should_log(bool p_err) {
 
 void Logger::set_flush_stdout_on_print(bool value) {
 	_flush_stdout_on_print = value;
+}
+
+void Logger::begin_crash_report() {
+	_crash_report.set();
 }
 
 void Logger::log_error(const char *p_function, const char *p_file, int p_line, const char *p_code, const char *p_rationale, bool p_editor_notify, ErrorType p_type, const Vector<Ref<ScriptBacktrace>> &p_script_backtraces) {
@@ -143,6 +149,7 @@ void RotatedFileLogger::clear_old_backups() {
 
 void RotatedFileLogger::rotate_file() {
 	file.unref();
+	String path = base_path;
 
 	if (FileAccess::exists(base_path)) {
 		if (max_files > 1) {
@@ -152,9 +159,15 @@ void RotatedFileLogger::rotate_file() {
 				backup_name += "." + base_path.get_extension();
 			}
 
+			// Renamed, not copied: a copy would write the whole previous log again.
 			Ref<DirAccess> da = DirAccess::open(base_path.get_base_dir());
-			if (da.is_valid()) {
-				da->copy(base_path, backup_name);
+			if (da.is_null() || da->rename(base_path, backup_name) != OK) {
+				// Another instance has it open: opening it to write would empty its log. This one
+				// gets a file of its own (a backup by name, so it is rotated out like the others).
+				path = base_path.get_basename() + timestamp + "." + itos(OS::get_singleton()->get_process_id());
+				if (!base_path.get_extension().is_empty()) {
+					path += "." + base_path.get_extension();
+				}
 			}
 			clear_old_backups();
 		}
@@ -165,14 +178,15 @@ void RotatedFileLogger::rotate_file() {
 		}
 	}
 
-	file = FileAccess::open(base_path, FileAccess::WRITE);
-	ERR_FAIL_COND_MSG(file.is_null(), "Failed to open log file for writing: " + base_path);
+	file = FileAccess::open(path, FileAccess::WRITE);
+	ERR_FAIL_COND_MSG(file.is_null(), "Failed to open log file for writing: " + path);
 	file->detach_from_objectdb(); // Note: This FileAccess instance will exist longer than ObjectDB, therefore can't be registered in ObjectDB.
 }
 
-RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files) :
+RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files, uint64_t p_max_bytes) :
 		base_path(p_base_path.simplify_path()),
-		max_files(p_max_files > 0 ? p_max_files : 1) {
+		max_files(p_max_files > 0 ? p_max_files : 1),
+		max_bytes(p_max_bytes) {
 	rotate_file();
 
 #ifdef MODULE_REGEX_ENABLED
@@ -182,42 +196,124 @@ RotatedFileLogger::RotatedFileLogger(const String &p_base_path, int p_max_files)
 #endif // MODULE_REGEX_ENABLED
 }
 
+void RotatedFileLogger::store(const char *p_text, int p_len, bool p_err) {
+	MutexLock lock(write_mutex);
+	if (file.is_null()) {
+		return;
+	}
+	if (max_bytes > 0 && !_crash_report.is_set()) {
+		if (full) {
+			return;
+		}
+		const uint64_t reserve = MIN(RESERVED_FOR_ERRORS, max_bytes / 4);
+		if (written + (uint64_t)p_len > max_bytes) {
+			full = true;
+			const CharString line = vformat("Log size limit reached (%.1f MiB, debug/file_logging/max_log_size_mb): nothing more is written to this file, except a crash report.\n", max_bytes / (1024.0 * 1024.0)).utf8();
+			file->store_buffer((const uint8_t *)line.get_data(), line.length());
+			file->flush();
+			return;
+		}
+		if (written + (uint64_t)p_len > max_bytes - reserve) {
+			if (!errors_only) {
+				errors_only = true;
+				const CharString line = vformat("Log near its size limit (%.1f MiB, debug/file_logging/max_log_size_mb): from here on only errors are written.\n", max_bytes / (1024.0 * 1024.0)).utf8();
+				file->store_buffer((const uint8_t *)line.get_data(), line.length());
+				written += line.length();
+			}
+			if (!p_err) {
+				return;
+			}
+		}
+	}
+	written += p_len;
+#ifdef MODULE_REGEX_ENABLED
+	// Strip ANSI escape codes (such as those inserted by `print_rich()`)
+	// before writing to file, as text editors cannot display those
+	// correctly.
+	file->store_string(strip_ansi_regex->sub(String::utf8(p_text, p_len), "", true));
+#else
+	file->store_buffer((const uint8_t *)p_text, p_len);
+#endif // MODULE_REGEX_ENABLED
+
+	if (p_err || _flush_stdout_on_print) {
+		// Don't always flush when printing stdout to avoid performance
+		// issues when `print()` is spammed in release builds.
+		file->flush();
+	}
+}
+
 void RotatedFileLogger::logv(const char *p_format, va_list p_list, bool p_err) {
 	if (!should_log(p_err)) {
 		return;
 	}
 
-	if (file.is_valid()) {
-		const int static_buf_size = 512;
-		char static_buf[static_buf_size];
-		char *buf = static_buf;
-		va_list list_copy;
-		va_copy(list_copy, p_list);
-		int len = vsnprintf(buf, static_buf_size, p_format, p_list);
-		if (len >= static_buf_size) {
-			buf = (char *)Memory::alloc_static(len + 1);
-			vsnprintf(buf, len + 1, p_format, list_copy);
-		}
-		va_end(list_copy);
+	const int static_buf_size = 512;
+	char static_buf[static_buf_size];
+	char *buf = static_buf;
+	va_list list_copy;
+	va_copy(list_copy, p_list);
+	int len = vsnprintf(buf, static_buf_size, p_format, p_list);
+	if (len >= static_buf_size) {
+		buf = (char *)Memory::alloc_static(len + 1);
+		vsnprintf(buf, len + 1, p_format, list_copy);
+	}
+	va_end(list_copy);
 
-#ifdef MODULE_REGEX_ENABLED
-		// Strip ANSI escape codes (such as those inserted by `print_rich()`)
-		// before writing to file, as text editors cannot display those
-		// correctly.
-		file->store_string(strip_ansi_regex->sub(String::utf8(buf), "", true));
-#else
-		file->store_buffer((uint8_t *)buf, len);
-#endif // MODULE_REGEX_ENABLED
+	if (len > 0) {
+		store(buf, len, p_err);
+	}
 
-		if (len >= static_buf_size) {
-			Memory::free_static(buf);
-		}
+	if (len >= static_buf_size) {
+		Memory::free_static(buf);
+	}
+}
 
-		if (p_err || _flush_stdout_on_print) {
-			// Don't always flush when printing stdout to avoid performance
-			// issues when `print()` is spammed in release builds.
-			file->flush();
+void RotatedFileLogger::log_error(const char *p_function, const char *p_file, int p_line, const char *p_code, const char *p_rationale, bool p_editor_notify, ErrorType p_type, const Vector<Ref<ScriptBacktrace>> &p_script_backtraces) {
+	if (!should_log(true)) {
+		return;
+	}
+	if (_crash_report.is_set()) {
+		Logger::log_error(p_function, p_file, p_line, p_code, p_rationale, p_editor_notify, p_type, p_script_backtraces);
+		return;
+	}
+
+	// The same error from the same place is written once, then only counted (a line at 10, 100,
+	// 1000... times): an error repeated every frame would otherwise write megabytes per minute.
+	// (Two 32-bit hashes with different seeds make the 64-bit key: see the limits in logger.h.)
+	const char *text = (p_rationale && *p_rationale) ? p_rationale : p_code;
+	uint32_t halves[2];
+	for (uint32_t i = 0; i < 2; i++) {
+		uint32_t h = hash_murmur3_one_32((uint32_t)p_line, i == 0 ? HASH_MURMUR3_SEED : 0x9e3779b9);
+		h = hash_murmur3_one_32((uint32_t)p_type, h);
+		if (p_file) {
+			h = hash_murmur3_buffer(p_file, strlen(p_file), h);
 		}
+		if (text) {
+			h = hash_murmur3_buffer(text, strlen(text), h);
+		}
+		halves[i] = h;
+	}
+	const uint64_t key = (uint64_t(halves[0]) << 32) | halves[1];
+	uint32_t seen = 1;
+	{
+		MutexLock lock(repeat_mutex);
+		uint32_t *count = repeats.getptr(key);
+		if (count) {
+			seen = ++(*count);
+		} else if (repeats.size() < MAX_TRACKED_REPEATS) {
+			repeats.insert(key, 1);
+		}
+	}
+	if (seen == 1) {
+		Logger::log_error(p_function, p_file, p_line, p_code, p_rationale, p_editor_notify, p_type, p_script_backtraces);
+		return;
+	}
+	uint32_t power = 10;
+	while (power < seen && power <= UINT32_MAX / 10) {
+		power *= 10;
+	}
+	if (seen == power) {
+		logf_error("   (the %s above, at %s:%i, repeated %u times; repeats are not written)\n", error_type_string(p_type), p_file ? p_file : "?", p_line, seen);
 	}
 }
 

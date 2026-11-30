@@ -34,6 +34,7 @@
 #include "core/io/file_access.h"
 #include "core/object/script_language.h"
 #include "core/os/main_loop.h"
+#include "core/io/logger.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "core/version.h"
@@ -303,6 +304,7 @@ extern void CrashHandlerException(int signal) {
 		OS::get_singleton()->get_main_loop()->notification(MainLoop::NOTIFICATION_CRASH);
 	}
 
+	Logger::begin_crash_report(); // (the report goes to the log file past its size limit)
 	print_error("\n================================================================");
 	print_error(vformat("%s: Program crashed with signal %d", __FUNCTION__, signal));
 
