@@ -78,6 +78,11 @@ static void _on_sl_log(sl::LogType p_type, const char *p_message) {
 }
 
 bool DLSSVulkan::initialize_before_vulkan() {
+	const List<String> user_args = OS::get_singleton()->get_cmdline_user_args();
+	if (user_args.find("--sem-streamline") && !user_args.find("--com-streamline")) {
+		print_verbose("DLSS: Streamline disabled by --sem-streamline.");
+		return false;
+	}
 	const String dir = OS::get_singleton()->get_executable_path().get_base_dir();
 	const String path = dir.path_join("sl.interposer.dll").replace("/", "\\");
 	if (!FileAccess::exists(path)) {
