@@ -1507,6 +1507,7 @@ void GDScriptByteCodeGenerator::write_construct_typed_dictionary(const Address &
 void GDScriptByteCodeGenerator::write_await(const Address &p_target, const Address &p_operand) {
 	append_opcode(GDScriptFunction::OPCODE_AWAIT);
 	append(p_operand);
+	append(p_operand.mode == Address::TEMPORARY);
 	append_opcode(GDScriptFunction::OPCODE_AWAIT_RESUME);
 	append(p_target);
 }

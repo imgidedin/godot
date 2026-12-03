@@ -460,6 +460,7 @@ public:
 
 	struct CallState {
 		Signal completed;
+		Ref<RefCounted> completion_owner; // Later suspensions keep the first state alive until they finish.
 		GDScript *script = nullptr;
 		GDScriptInstance *instance = nullptr;
 #ifdef DEBUG_ENABLED

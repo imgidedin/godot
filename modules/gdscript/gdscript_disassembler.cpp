@@ -989,7 +989,7 @@ void GDScriptFunction::disassemble(const Vector<String> &p_code_lines) const {
 				text += "await ";
 				text += DADDR(1);
 
-				incr = 2;
+				incr = 3;
 			} break;
 			case OPCODE_AWAIT_RESUME: {
 				text += "await resume ";

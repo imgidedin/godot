@@ -2561,7 +2561,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 			DISPATCH_OPCODE;
 
 			OPCODE(OPCODE_AWAIT) {
-				CHECK_SPACE(2);
+				CHECK_SPACE(5);
 
 				// Do the one-shot connect.
 				GET_VARIANT_PTR(argobj, 0);
@@ -2591,9 +2591,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 					if (result.get_type() != Variant::SIGNAL) {
 						// Not async, return immediately using the target from OPCODE_AWAIT_RESUME.
-						GET_VARIANT_PTR(target, 2);
+						GET_VARIANT_PTR(target, 3);
 						*target = result;
-						ip += 4; // Skip OPCODE_AWAIT_RESUME and its data.
+						ip += 5; // Skip OPCODE_AWAIT_RESUME and its data.
 						is_signal = false;
 					} else {
 						sig = result;
@@ -2610,8 +2610,14 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					for (int i = FIXED_ADDRESSES_MAX; i < _stack_size; i++) {
 						memnew_placement(&gdfs->state.stack.write[sizeof(Variant) * i], Variant(stack[i]));
 					}
+					// The operand temporary is consumed by AWAIT. Keeping a child coroutine
+					// here would form a cycle with its signal connection back to this state.
+					if (_code_ptr[ip + 2]) {
+						Variant *saved_stack = reinterpret_cast<Variant *>(gdfs->state.stack.ptrw());
+						saved_stack[argobj - stack] = Variant();
+					}
 					gdfs->state.stack_size = _stack_size;
-					gdfs->state.ip = ip + 2;
+					gdfs->state.ip = ip + 3;
 					gdfs->state.line = line;
 					gdfs->state.script = _script;
 					{
@@ -2634,6 +2640,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 					if (p_state) {
 						// Pass down the signal from the first state.
 						gdfs->state.completed = p_state->completed;
+						gdfs->state.completion_owner = p_state->completed.get_object();
 					} else {
 						gdfs->state.completed = Signal(gdfs.ptr(), SNAME("completed"));
 					}
