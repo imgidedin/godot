@@ -2741,6 +2741,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (rb_data.is_valid()) {
+		{
+			// After the upscale (FSR2, AMD FSR, DLSS, MetalFX or TAA), on the image the tonemap reads:
+			// "color_upscaled" in render_buffers at the target size when it was upscaled temporally,
+			// otherwise the internal color. Upscalers want scene light (HDR), so a custom tonemap
+			// belongs here, not in POST_TRANSPARENT.
+			RENDER_TIMESTAMP("Process Post Upscale Compositor Effects");
+			_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_UPSCALE, p_render_data);
+		}
+
 		_debug_draw_cluster(rb);
 
 		RENDER_TIMESTAMP("Tonemap");

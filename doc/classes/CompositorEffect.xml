@@ -89,7 +89,10 @@
 		<constant name="EFFECT_CALLBACK_TYPE_POST_TRANSPARENT" value="4" enum="EffectCallbackType">
 			The callback is called after our transparent rendering pass, but before any built-in post-processing effects and output to our render target.
 		</constant>
-		<constant name="EFFECT_CALLBACK_TYPE_MAX" value="5" enum="EffectCallbackType">
+		<constant name="EFFECT_CALLBACK_TYPE_POST_UPSCALE" value="5" enum="EffectCallbackType">
+			The callback is called after the 3D image is upscaled or anti-aliased temporally (FSR 2, AMD FSR, DLSS, MetalFX or TAA), just before the built-in post-processing effects and the tonemap. The image is the texture [code]color_upscaled[/code] of the context [code]render_buffers[/code] (at the target size) when it was upscaled temporally, and the internal color texture otherwise. Use it for effects that must see the reconstructed image, such as a custom tonemap: upscalers expect scene light (HDR) as input. In the Mobile renderer, which does not upscale temporally, it runs right after [constant EFFECT_CALLBACK_TYPE_POST_TRANSPARENT].
+		</constant>
+		<constant name="EFFECT_CALLBACK_TYPE_MAX" value="6" enum="EffectCallbackType">
 			Represents the size of the [enum EffectCallbackType] enum.
 		</constant>
 	</constants>
