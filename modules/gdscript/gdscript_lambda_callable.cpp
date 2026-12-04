@@ -77,6 +77,9 @@ ObjectID GDScriptLambdaCallable::get_object() const {
 }
 
 StringName GDScriptLambdaCallable::get_method() const {
+	if (function == nullptr) {
+		return StringName();
+	}
 	return function->get_name();
 }
 
@@ -201,6 +204,9 @@ ObjectID GDScriptLambdaSelfCallable::get_object() const {
 }
 
 StringName GDScriptLambdaSelfCallable::get_method() const {
+	if (function == nullptr) {
+		return StringName();
+	}
 	return function->get_name();
 }
 
