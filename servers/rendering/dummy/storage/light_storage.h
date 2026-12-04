@@ -91,6 +91,7 @@ public:
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override {}
 
 	virtual void light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) override {}
+	virtual void light_omni_set_attenuation_mode(RID p_light, RSE::LightOmniAttenuationMode p_mode) override {}
 
 	virtual void light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) override {}
 	virtual void light_directional_set_blend_splits(RID p_light, bool p_enable) override {}
@@ -100,6 +101,7 @@ public:
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) override { return RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL; }
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) override { return RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID; }
+	virtual RSE::LightOmniAttenuationMode light_omni_get_attenuation_mode(RID p_light) override { return RSE::LIGHT_OMNI_ATTENUATION_DEFAULT; }
 
 	virtual void light_area_set_size(RID p_light, const Vector2 &p_size) override {}
 	virtual Vector2 light_area_get_size(RID p_light) const override { return Vector2(); }

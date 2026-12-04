@@ -52,7 +52,7 @@ void light_process_omni_vertex(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 norma
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
 	float light_length = length(light_rel_vec);
 	hvec3 light_rel_vec_norm = hvec3(light_rel_vec / light_length);
-	half omni_attenuation = get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
+	half omni_attenuation = omni_lights.data[idx].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS ? half(get_omni_source_radius_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].size)) : get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
 	hvec3 color = hvec3(omni_lights.data[idx].color * omni_attenuation);
 
 	light_compute_vertex(normal, light_rel_vec_norm, eye_vec, color, false, roughness,

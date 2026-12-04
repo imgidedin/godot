@@ -2,6 +2,19 @@
 #define LIGHT_BAKE_STATIC 1
 #define LIGHT_BAKE_DYNAMIC 2
 
+#define LIGHT_ATTENUATION_DEFAULT 0
+#define LIGHT_ATTENUATION_SOURCE_RADIUS 1
+
+// LIGHT_ATTENUATION_SOURCE_RADIUS: inverse square from a sphere of radius `source_radius` (the light's
+// size), capped at 1 inside it (1 / max(d^2, 1e-4) when the radius is 0), times a linear window that
+// reaches 0 at the range: min(1, r^2 / d^2) * (1 - min(d / range, 1)).
+float get_omni_source_radius_attenuation(float distance, float inv_range, float source_radius) {
+	float d2 = distance * distance;
+	float r2 = source_radius * source_radius;
+	float falloff = r2 > 0.0 ? r2 / max(d2, r2) : 1.0 / max(d2, 0.0001);
+	return falloff * (1.0 - min(distance * inv_range, 1.0));
+}
+
 struct LightData { //this structure needs to be as packed as possible
 	vec3 position;
 	float inv_radius;
@@ -20,7 +33,8 @@ struct LightData { //this structure needs to be as packed as possible
 
 	float specular_amount;
 	float shadow_opacity;
-	float pad[2];
+	uint attenuation_mode; // LIGHT_ATTENUATION_*; omni only.
+	float pad;
 
 	vec4 atlas_rect; // rect in the shadow atlas
 	mat4 shadow_matrix;

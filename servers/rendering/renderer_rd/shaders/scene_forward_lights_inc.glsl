@@ -498,11 +498,12 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	// Omni light attenuation.
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
 	float light_length = length(light_rel_vec);
-	half omni_attenuation = get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
+	bool source_radius_attenuation = omni_lights.data[idx].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS;
+	half omni_attenuation = source_radius_attenuation ? half(get_omni_source_radius_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].size)) : get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
 
-	// Compute size.
+	// Compute size. With the source radius attenuation the size is that radius and does not widen the highlight.
 	half size = half(0.0);
-	if (sc_use_light_soft_shadows() && omni_lights.data[idx].size > 0.0) {
+	if (sc_use_light_soft_shadows() && omni_lights.data[idx].size > 0.0 && !source_radius_attenuation) {
 		half t = half(omni_lights.data[idx].size / max(0.001, light_length));
 		size = half(1.0) / sqrt(half(1.0) + t * t);
 		size = max(half(1.0) - size, half(0.0));

@@ -78,6 +78,7 @@ private:
 		real_t distance_fade_shadow = 50.0;
 		real_t distance_fade_length = 10.0;
 		RSE::LightOmniShadowMode omni_shadow_mode = RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID;
+		RSE::LightOmniAttenuationMode omni_attenuation_mode = RSE::LIGHT_OMNI_ATTENUATION_DEFAULT;
 		RSE::LightDirectionalShadowMode directional_shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 		bool directional_blend_splits = false;
 		RSE::LightDirectionalSkyMode directional_sky_mode = RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY;
@@ -157,7 +158,8 @@ private:
 		float specular_amount;
 		float shadow_opacity;
 
-		float pad[2];
+		uint32_t attenuation_mode; // RSE::LightOmniAttenuationMode (omni only; 0 for the other types).
+		float pad;
 		float atlas_rect[4]; // in omni, used for atlas uv, in spot, used for projector uv
 		float shadow_matrix[16];
 		float shadow_bias;
@@ -528,6 +530,7 @@ public:
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override;
 
 	virtual void light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) override;
+	virtual void light_omni_set_attenuation_mode(RID p_light, RSE::LightOmniAttenuationMode p_mode) override;
 
 	virtual void light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) override;
 	virtual void light_directional_set_blend_splits(RID p_light, bool p_enable) override;
@@ -537,6 +540,7 @@ public:
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) override;
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) override;
+	virtual RSE::LightOmniAttenuationMode light_omni_get_attenuation_mode(RID p_light) override;
 	virtual void light_area_set_size(RID p_light, const Vector2 &p_size) override;
 	virtual Vector2 light_area_get_size(RID p_light) const override;
 	virtual void light_area_set_normalize_energy(RID p_light, bool p_enabled) override;

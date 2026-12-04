@@ -426,6 +426,23 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
 	return light->omni_shadow_mode;
 }
 
+void LightStorage::light_omni_set_attenuation_mode(RID p_light, RSE::LightOmniAttenuationMode p_mode) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+
+	light->omni_attenuation_mode = p_mode;
+
+	light->version++;
+	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
+}
+
+RSE::LightOmniAttenuationMode LightStorage::light_omni_get_attenuation_mode(RID p_light) {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, RSE::LIGHT_OMNI_ATTENUATION_DEFAULT);
+
+	return light->omni_attenuation_mode;
+}
+
 void LightStorage::light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
@@ -1100,6 +1117,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		light_data.specular_amount = light->param[RSE::LIGHT_PARAM_SPECULAR] * 2.0;
 		light_data.volumetric_fog_energy = light->param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY];
 		light_data.bake_mode = light->bake_mode;
+		light_data.attenuation_mode = type == RSE::LIGHT_OMNI ? uint32_t(light->omni_attenuation_mode) : uint32_t(RSE::LIGHT_OMNI_ATTENUATION_DEFAULT);
 
 		float radius = MAX(0.001, light->param[RSE::LIGHT_PARAM_RANGE]);
 		light_data.inv_radius = 1.0 / radius;

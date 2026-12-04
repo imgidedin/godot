@@ -493,7 +493,7 @@ void main() {
 					float shadow_attenuation = 1.0;
 
 					if (omni_lights.data[light_index].volumetric_fog_energy > 0.001 && d * omni_lights.data[light_index].inv_radius < 1.0) {
-						float attenuation = get_omni_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].attenuation);
+						float attenuation = omni_lights.data[light_index].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS ? get_omni_source_radius_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].size) : get_omni_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].attenuation);
 
 						vec3 light = omni_lights.data[light_index].color;
 

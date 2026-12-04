@@ -219,8 +219,14 @@ public:
 		SHADOW_CUBE,
 	};
 
+	enum AttenuationMode {
+		ATTENUATION_DEFAULT,
+		ATTENUATION_SOURCE_RADIUS,
+	};
+
 private:
 	ShadowMode shadow_mode;
+	AttenuationMode attenuation_mode = ATTENUATION_DEFAULT;
 
 protected:
 	static void _bind_methods();
@@ -229,12 +235,16 @@ public:
 	void set_shadow_mode(ShadowMode p_mode);
 	ShadowMode get_shadow_mode() const;
 
+	void set_attenuation_mode(AttenuationMode p_mode);
+	AttenuationMode get_attenuation_mode() const;
+
 	PackedStringArray get_configuration_warnings() const override;
 
 	OmniLight3D();
 };
 
 VARIANT_ENUM_CAST(OmniLight3D::ShadowMode)
+VARIANT_ENUM_CAST(OmniLight3D::AttenuationMode)
 
 class SpotLight3D : public Light3D {
 	GDCLASS(SpotLight3D, Light3D);

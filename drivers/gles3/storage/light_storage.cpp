@@ -336,6 +336,23 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
 	return light->omni_shadow_mode;
 }
 
+void LightStorage::light_omni_set_attenuation_mode(RID p_light, RSE::LightOmniAttenuationMode p_mode) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+
+	light->omni_attenuation_mode = p_mode;
+
+	light->version++;
+	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
+}
+
+RSE::LightOmniAttenuationMode LightStorage::light_omni_get_attenuation_mode(RID p_light) {
+	const Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, RSE::LIGHT_OMNI_ATTENUATION_DEFAULT);
+
+	return light->omni_attenuation_mode;
+}
+
 void LightStorage::light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);

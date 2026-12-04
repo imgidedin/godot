@@ -20,6 +20,9 @@
 			[b]Note:[/b] Setting attenuation to [code]2.0[/code] or higher may result in distant objects receiving minimal light, even within range. For example, with a range of [code]4096[/code], an object at [code]100[/code] units is attenuated by a factor of [code]0.0001[/code]. With a default brightness of [code]1[/code], the light would not be visible at that distance.
 			[b]Note:[/b] Using negative or values higher than [code]10.0[/code] may lead to unexpected results.
 		</member>
+		<member name="omni_attenuation_mode" type="int" setter="set_attenuation_mode" getter="get_attenuation_mode" enum="OmniLight3D.AttenuationMode" default="0">
+			The distance attenuation function. See [enum AttenuationMode].
+		</member>
 		<member name="omni_range" type="float" setter="set_param" getter="get_param" default="5.0">
 			The light's radius. Note that the effectively lit area may appear to be smaller depending on the [member omni_attenuation] in use. No matter the [member omni_attenuation] in use, the light will never reach anything outside this radius.
 			[b]Note:[/b] [member omni_range] is not affected by [member Node3D.scale] (the light's scale or its parent's scale).
@@ -34,6 +37,12 @@
 		</constant>
 		<constant name="SHADOW_CUBE" value="1" enum="ShadowMode">
 			Shadows are rendered to a cubemap. Slower than [constant SHADOW_DUAL_PARABOLOID], but higher-quality.
+		</constant>
+		<constant name="ATTENUATION_DEFAULT" value="0" enum="AttenuationMode">
+			The light fades with [member omni_attenuation] and smoothly reaches zero at [member omni_range].
+		</constant>
+		<constant name="ATTENUATION_SOURCE_RADIUS" value="1" enum="AttenuationMode">
+			Inverse square falloff from a sphere of radius [member Light3D.light_size], capped at [code]1.0[/code] inside it ([code]1 / max(d², 0.0001)[/code] when the size is [code]0.0[/code]), times a linear window that reaches zero at [member omni_range]: [code]min(1, size² / d²) * (1 - min(d / range, 1))[/code]. [member omni_attenuation] is ignored, and [member Light3D.light_size] does not widen the specular highlight. Only the Forward+ and Mobile renderers use it; the Compatibility renderer, VoxelGI and SDFGI keep the default attenuation.
 		</constant>
 	</constants>
 </class>

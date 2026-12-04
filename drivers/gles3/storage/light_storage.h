@@ -66,6 +66,7 @@ struct Light {
 	real_t distance_fade_shadow = 50.0;
 	real_t distance_fade_length = 10.0;
 	RSE::LightOmniShadowMode omni_shadow_mode = RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID;
+	RSE::LightOmniAttenuationMode omni_attenuation_mode = RSE::LIGHT_OMNI_ATTENUATION_DEFAULT; // Stored only: the Compatibility renderer draws every omni light with the default attenuation.
 	RSE::LightDirectionalShadowMode directional_shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 	bool directional_blend_splits = false;
 	RSE::LightDirectionalSkyMode directional_sky_mode = RSE::LIGHT_DIRECTIONAL_SKY_MODE_LIGHT_AND_SKY;
@@ -345,6 +346,7 @@ public:
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override {}
 
 	virtual void light_omni_set_shadow_mode(RID p_light, RSE::LightOmniShadowMode p_mode) override;
+	virtual void light_omni_set_attenuation_mode(RID p_light, RSE::LightOmniAttenuationMode p_mode) override;
 
 	virtual void light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) override;
 	virtual void light_directional_set_blend_splits(RID p_light, bool p_enable) override;
@@ -362,6 +364,7 @@ public:
 
 	virtual RSE::LightDirectionalShadowMode light_directional_get_shadow_mode(RID p_light) override;
 	virtual RSE::LightOmniShadowMode light_omni_get_shadow_mode(RID p_light) override;
+	virtual RSE::LightOmniAttenuationMode light_omni_get_attenuation_mode(RID p_light) override;
 	virtual RSE::LightType light_get_type(RID p_light) const override {
 		const Light *light = light_owner.get_or_null(p_light);
 		ERR_FAIL_NULL_V(light, RSE::LIGHT_DIRECTIONAL);

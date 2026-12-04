@@ -669,6 +669,15 @@ OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
 	return shadow_mode;
 }
 
+void OmniLight3D::set_attenuation_mode(AttenuationMode p_mode) {
+	attenuation_mode = p_mode;
+	RS::get_singleton()->light_omni_set_attenuation_mode(light, RSE::LightOmniAttenuationMode(p_mode));
+}
+
+OmniLight3D::AttenuationMode OmniLight3D::get_attenuation_mode() const {
+	return attenuation_mode;
+}
+
 PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light3D::get_configuration_warnings();
 
@@ -686,14 +695,19 @@ PackedStringArray OmniLight3D::get_configuration_warnings() const {
 void OmniLight3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shadow_mode", "mode"), &OmniLight3D::set_shadow_mode);
 	ClassDB::bind_method(D_METHOD("get_shadow_mode"), &OmniLight3D::get_shadow_mode);
+	ClassDB::bind_method(D_METHOD("set_attenuation_mode", "mode"), &OmniLight3D::set_attenuation_mode);
+	ClassDB::bind_method(D_METHOD("get_attenuation_mode"), &OmniLight3D::get_attenuation_mode);
 
 	ADD_GROUP("Omni", "omni_");
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "omni_range", PROPERTY_HINT_RANGE, "0,4096,0.001,or_greater,exp,suffix:m"), "set_param", "get_param", PARAM_RANGE);
 	ADD_PROPERTYI(PropertyInfo(Variant::FLOAT, "omni_attenuation", PROPERTY_HINT_RANGE, "-10,10,0.001,or_greater,or_less"), "set_param", "get_param", PARAM_ATTENUATION);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "omni_attenuation_mode", PROPERTY_HINT_ENUM, "Default,Source Radius"), "set_attenuation_mode", "get_attenuation_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "omni_shadow_mode", PROPERTY_HINT_ENUM, "Dual Paraboloid,Cube"), "set_shadow_mode", "get_shadow_mode");
 
 	BIND_ENUM_CONSTANT(SHADOW_DUAL_PARABOLOID);
 	BIND_ENUM_CONSTANT(SHADOW_CUBE);
+	BIND_ENUM_CONSTANT(ATTENUATION_DEFAULT);
+	BIND_ENUM_CONSTANT(ATTENUATION_SOURCE_RADIUS);
 }
 
 OmniLight3D::OmniLight3D() :

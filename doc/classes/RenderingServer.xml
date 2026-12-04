@@ -2153,6 +2153,14 @@
 				If [code]true[/code], this light will not be used for anything except sky shaders. Use this for lights that impact your sky shader that you may want to hide from affecting the rest of the scene. For example, you may want to enable this when the sun in your sky shader falls below the horizon.
 			</description>
 		</method>
+		<method name="light_omni_set_attenuation_mode">
+			<return type="void" />
+			<param index="0" name="light" type="RID" />
+			<param index="1" name="mode" type="int" enum="RenderingServer.LightOmniAttenuationMode" />
+			<description>
+				Sets the distance attenuation function of an omni light. Equivalent to [member OmniLight3D.omni_attenuation_mode].
+			</description>
+		</method>
 		<method name="light_omni_set_shadow_mode">
 			<return type="void" />
 			<param index="0" name="light" type="RID" />
@@ -5117,6 +5125,12 @@
 		</constant>
 		<constant name="LIGHT_OMNI_SHADOW_CUBE" value="1" enum="LightOmniShadowMode">
 			Use a cubemap shadow map for omni lights. Slower but better quality than dual paraboloid.
+		</constant>
+		<constant name="LIGHT_OMNI_ATTENUATION_DEFAULT" value="0" enum="LightOmniAttenuationMode">
+			The omni light fades with [constant LIGHT_PARAM_ATTENUATION] and smoothly reaches zero at [constant LIGHT_PARAM_RANGE].
+		</constant>
+		<constant name="LIGHT_OMNI_ATTENUATION_SOURCE_RADIUS" value="1" enum="LightOmniAttenuationMode">
+			Inverse square falloff from a sphere of radius [constant LIGHT_PARAM_SIZE], capped at [code]1.0[/code] inside it, times a linear window that reaches zero at [constant LIGHT_PARAM_RANGE]. See [constant OmniLight3D.ATTENUATION_SOURCE_RADIUS].
 		</constant>
 		<constant name="LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL" value="0" enum="LightDirectionalShadowMode">
 			Use orthogonal shadow projection for directional light.
