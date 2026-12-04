@@ -1409,8 +1409,8 @@ GDScript::UpdatableFuncPtr::UpdatableFuncPtr(GDScriptFunction *p_function) {
 }
 
 GDScript::UpdatableFuncPtr::~UpdatableFuncPtr() {
-	ERR_FAIL_NULL(script);
-
+	// A lambda can outlive its script (held by a suspended function, a signal connection):
+	// the script's destructor detaches it, and then there is no list to leave.
 	if (list_element) {
 		MutexLock script_lock(script->func_ptrs_to_update_mutex);
 		list_element->erase();
@@ -1531,6 +1531,18 @@ GDScript::~GDScript() {
 	clear();
 
 	cancel_pending_functions(false);
+
+	// Lambdas still alive keep a pointer to this script and to their element in this list.
+	// Detach them, or their destructors would lock the freed mutex and erase from the freed list.
+	{
+		MutexLock lock(func_ptrs_to_update_mutex);
+		for (UpdatableFuncPtr *updatable : func_ptrs_to_update) {
+			updatable->ptr = nullptr;
+			updatable->script = nullptr;
+			updatable->list_element = nullptr;
+		}
+		func_ptrs_to_update.clear();
+	}
 
 	{
 		MutexLock lock(GDScriptLanguage::get_singleton()->mutex);
