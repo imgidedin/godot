@@ -1388,6 +1388,8 @@ String GDScript::debug_get_script_name(const Ref<Script> &p_script) {
 }
 #endif
 
+Mutex GDScript::func_ptrs_to_update_mutex;
+
 String GDScript::canonicalize_path(const String &p_path) {
 	if (p_path.get_extension() == "gdc") {
 		return p_path.get_basename() + ".gd";
@@ -1401,18 +1403,19 @@ GDScript::UpdatableFuncPtr::UpdatableFuncPtr(GDScriptFunction *p_function) {
 	}
 
 	ptr = p_function;
-	script = ptr->get_script();
+	GDScript *script = ptr->get_script();
 	ERR_FAIL_NULL(script);
 
-	MutexLock script_lock(script->func_ptrs_to_update_mutex);
+	MutexLock script_lock(func_ptrs_to_update_mutex);
 	list_element = script->func_ptrs_to_update.push_back(this);
 }
 
 GDScript::UpdatableFuncPtr::~UpdatableFuncPtr() {
 	// A lambda can outlive its script (held by a suspended function, a signal connection):
 	// the script's destructor detaches it, and then there is no list to leave.
+	// Checked inside the lock: the script may be in its destructor on another thread.
+	MutexLock script_lock(func_ptrs_to_update_mutex);
 	if (list_element) {
-		MutexLock script_lock(script->func_ptrs_to_update_mutex);
 		list_element->erase();
 		list_element = nullptr;
 	}
@@ -1522,9 +1525,14 @@ GDScript::~GDScript() {
 	destructing = true;
 
 	if (is_print_verbose_enabled()) {
-		MutexLock lock(func_ptrs_to_update_mutex);
-		if (!func_ptrs_to_update.is_empty()) {
-			print_line(vformat("GDScript: %d orphaned lambdas becoming invalid at destruction of script '%s'.", func_ptrs_to_update.size(), fully_qualified_name));
+		int orphaned_lambdas;
+		{
+			// Only read under the lock shared by all scripts; print outside it.
+			MutexLock lock(func_ptrs_to_update_mutex);
+			orphaned_lambdas = func_ptrs_to_update.size();
+		}
+		if (orphaned_lambdas > 0) {
+			print_line(vformat("GDScript: %d orphaned lambdas becoming invalid at destruction of script '%s'.", orphaned_lambdas, fully_qualified_name));
 		}
 	}
 
@@ -1532,13 +1540,12 @@ GDScript::~GDScript() {
 
 	cancel_pending_functions(false);
 
-	// Lambdas still alive keep a pointer to this script and to their element in this list.
-	// Detach them, or their destructors would lock the freed mutex and erase from the freed list.
+	// Lambdas still alive keep a pointer to their element in this list.
+	// Detach them, or their destructors would erase an element of the freed list.
 	{
 		MutexLock lock(func_ptrs_to_update_mutex);
 		for (UpdatableFuncPtr *updatable : func_ptrs_to_update) {
 			updatable->ptr = nullptr;
-			updatable->script = nullptr;
 			updatable->list_element = nullptr;
 		}
 		func_ptrs_to_update.clear();

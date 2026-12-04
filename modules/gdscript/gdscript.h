@@ -121,7 +121,6 @@ public:
 		friend class GDScript;
 
 		GDScriptFunction *ptr = nullptr;
-		GDScript *script = nullptr;
 		List<UpdatableFuncPtr *>::Element *list_element = nullptr;
 
 	public:
@@ -135,7 +134,11 @@ public:
 private:
 	// List is used here because a ptr to elements are stored, so the memory locations need to be stable
 	List<UpdatableFuncPtr *> func_ptrs_to_update;
-	Mutex func_ptrs_to_update_mutex;
+	// One mutex for the lists of all scripts, not one per script: a lambda can die on one thread while
+	// its script is destroyed on another, and then a mutex inside the script could be freed while
+	// the lambda waits on it. With it outside, the script's destructor detaches the lambda and the
+	// lambda leaves the list in the same critical section, so neither touches the other after it is freed.
+	static Mutex func_ptrs_to_update_mutex;
 
 	void _recurse_replace_function_ptrs(const HashMap<GDScriptFunction *, GDScriptFunction *> &p_replacements) const;
 
