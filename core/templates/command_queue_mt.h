@@ -204,16 +204,25 @@ class CommandQueueMT {
 
 			lock.temp_unlock();
 			_call(cmd_local);
+			// Destroy the command outside the mutex: its arguments (Callables, Refs, Variants) may hold
+			// the last reference to an object whose destructor takes other locks (~Resource takes
+			// ResourceCache::lock) or pushes to this same queue. Under the mutex, that inverts the lock
+			// order of a loader thread that holds ResourceCache::lock and pushes here
+			// (CompressedTexture2D::set_path -> texture_set_path): deadlock. cmd_local lives in
+			// cmd_local_mem, not in command_mem, so nothing else can touch it while unlocked.
+			// The sync flag is read before the destructor; the awaiter is released only after the
+			// destruction, so a synchronous push returns with the call and its arguments both finished,
+			// like a direct call.
+			const bool cmd_sync = cmd_local->sync;
+			cmd_local->~CommandBase();
 			lock.temp_relock();
 
-			if (unlikely(cmd_local->sync)) {
+			if (unlikely(cmd_sync)) {
 				sync_head++;
 				lock.temp_unlock(); // Give an opportunity to awaiters right away.
 				sync_cond_var.notify_all();
 				lock.temp_relock();
 			}
-
-			cmd_local->~CommandBase();
 
 			flush_read_ptr += size;
 		}
