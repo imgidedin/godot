@@ -36,14 +36,18 @@
 // Once the renderer has been moved into a module, these classes should
 // be moved as well.
 
+#include "core/templates/safe_refcount.h"
 #include "scene/resources/texture.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 class Texture2DRD : public Texture2D {
 	GDCLASS(Texture2DRD, Texture2D)
 
+	// Who writes what: see texture_rd.cpp (textura-rd-sem-corrida).
 	mutable RID texture_rid;
-	RID texture_rd_rid;
-	Size2i size;
+	SafeNumeric<uint64_t> texture_rd_rid;
+	SafeNumeric<int32_t> width;
+	SafeNumeric<int32_t> height;
 
 protected:
 	static void _bind_methods();
@@ -59,8 +63,9 @@ public:
 	void set_texture_rd_rid(RID p_texture_rd_rid);
 	RID get_texture_rd_rid() const;
 
-	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	// Internal functions that should only be called from the rendering thread.
+	void _set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid);
+	void _clear_description();
 
 	Texture2DRD();
 	~Texture2DRD();
@@ -71,13 +76,17 @@ class TextureLayeredRD : public TextureLayered {
 
 	LayeredType layer_type;
 
+	// Who writes what: see texture_rd.cpp (textura-rd-sem-corrida).
 	mutable RID texture_rid;
-	RID texture_rd_rid;
+	SafeNumeric<uint64_t> texture_rd_rid;
 
-	Image::Format image_format;
-	Size2i size;
-	uint32_t layers = 0;
-	uint32_t mipmaps = 0;
+	SafeNumeric<int32_t> image_format{ Image::FORMAT_MAX };
+	SafeNumeric<int32_t> width;
+	SafeNumeric<int32_t> height;
+	SafeNumeric<uint32_t> layers;
+	SafeNumeric<uint32_t> mipmaps;
+
+	RSE::TextureLayeredType _rs_layer_type() const;
 
 protected:
 	static void _bind_methods();
@@ -96,8 +105,9 @@ public:
 	void set_texture_rd_rid(RID p_texture_rd_rid);
 	RID get_texture_rd_rid() const;
 
-	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	// Internal functions that should only be called from the rendering thread.
+	void _set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid);
+	void _clear_description();
 
 	TextureLayeredRD(LayeredType p_layer_type);
 	~TextureLayeredRD();
@@ -130,12 +140,15 @@ public:
 class Texture3DRD : public Texture3D {
 	GDCLASS(Texture3DRD, Texture3D)
 
+	// Who writes what: see texture_rd.cpp (textura-rd-sem-corrida).
 	mutable RID texture_rid;
-	RID texture_rd_rid;
+	SafeNumeric<uint64_t> texture_rd_rid;
 
-	Image::Format image_format;
-	Vector3i size;
-	uint32_t mipmaps = 0;
+	SafeNumeric<int32_t> image_format{ Image::FORMAT_MAX };
+	SafeNumeric<int32_t> width;
+	SafeNumeric<int32_t> height;
+	SafeNumeric<int32_t> depth;
+	SafeNumeric<uint32_t> mipmaps;
 
 protected:
 	static void _bind_methods();
@@ -151,8 +164,9 @@ public:
 	void set_texture_rd_rid(RID p_texture_rd_rid);
 	RID get_texture_rd_rid() const;
 
-	// Internal function that should only be called from the rendering thread.
-	void _set_texture_rd_rid(RID p_texture_rd_rid);
+	// Internal functions that should only be called from the rendering thread.
+	void _set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid);
+	void _clear_description();
 
 	Texture3DRD();
 	~Texture3DRD();

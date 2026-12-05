@@ -32,8 +32,23 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/os/thread.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
+
+// Who writes what (textura-rd-sem-corrida), as in the RenderingServer's FUNCRIDTEX: the RID is reserved on the
+// thread that asks for it and only the filling goes to the rendering thread.
+// - texture_rid: only the thread that owns the resource writes it (get_rid, set_texture_rd_rid, the destructor),
+//   creating a placeholder of the right type. The rendering thread receives it bound to the call and only does
+//   texture_replace on it. (Before, both threads created it when they saw it empty, and one was lost: leaked at
+//   exit, and the material could keep the placeholder.) On the rendering thread (when it is not the main one),
+//   set_texture_rd_rid is an error unless the owner already has the RID (get_rid before handing the resource
+//   over) and the call fills it: there it does not create the RID, and it does not clear it.
+// - texture_rd_rid: written by whoever calls set_texture_rd_rid; atomic, read from any thread. It is written
+//   before the rendering thread validates the texture, so a refused RID stays in get_texture_rd_rid.
+// - The description (size, format, layers, mipmaps): written only on the rendering thread, by _set_texture_rd_rid
+//   and _clear_description, in the order of the command queue (a clear after a set always wins); atomic, read
+//   from any thread. It is valid once the rendering thread has run the call (as before).
 
 ////////////////////////////////////////////////////////////////////////////
 // Texture2DRD
@@ -46,16 +61,16 @@ void Texture2DRD::_bind_methods() {
 }
 
 int Texture2DRD::get_width() const {
-	return size.width;
+	return width.get();
 }
 
 int Texture2DRD::get_height() const {
-	return size.height;
+	return height.get();
 }
 
 RID Texture2DRD::get_rid() const {
 	if (texture_rid.is_null()) {
-		// We are in trouble, create something temporary.
+		// Until the rendering thread fills it, a placeholder.
 		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
 	}
 
@@ -78,19 +93,21 @@ Ref<Image> Texture2DRD::get_image() const {
 void Texture2DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
+	if (RS::get_singleton()->is_on_render_thread() && !Thread::is_main_thread()) {
+		ERR_FAIL_COND_MSG(texture_rid.is_null() || p_texture_rd_rid.is_null(), "On the rendering thread, set_texture_rd_rid only fills a texture whose owner already has the RID (call get_rid() first); it does not create or clear it.");
+	}
+	texture_rd_rid.set(p_texture_rd_rid.get_id());
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture2DRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture2DRD::_set_texture_rd_rid).bind(get_rid(), p_texture_rd_rid));
 	} else if (texture_rid.is_valid()) {
+		// (queued after any pending _set_texture_rd_rid: the texture goes, and then the description)
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
-		size = Size2i();
-
-		notify_property_list_changed();
-		emit_changed();
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture2DRD::_clear_description));
 	}
 }
 
-void Texture2DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void Texture2DRD::_set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RD::get_singleton());
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 
@@ -99,27 +116,28 @@ void Texture2DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_COND(tf.depth > 1);
 	ERR_FAIL_COND(tf.array_layers > 1);
 
-	size.width = tf.width;
-	size.height = tf.height;
+	RS::get_singleton()->texture_replace(p_texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid));
 
-	texture_rd_rid = p_texture_rd_rid;
+	width.set(tf.width);
+	height.set(tf.height);
 
-	if (texture_rid.is_valid()) {
-		RS::get_singleton()->texture_replace(texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid));
-	} else {
-		texture_rid = RS::get_singleton()->texture_rd_create(p_texture_rd_rid);
-	}
+	notify_property_list_changed();
+	emit_changed();
+}
+
+void Texture2DRD::_clear_description() {
+	width.set(0);
+	height.set(0);
 
 	notify_property_list_changed();
 	emit_changed();
 }
 
 RID Texture2DRD::get_texture_rd_rid() const {
-	return texture_rd_rid;
+	return RID::from_uint64(texture_rd_rid.get());
 }
 
 Texture2DRD::Texture2DRD() {
-	size = Size2i();
 }
 
 Texture2DRD::~Texture2DRD() {
@@ -145,112 +163,118 @@ TextureLayered::LayeredType TextureLayeredRD::get_layered_type() const {
 }
 
 Image::Format TextureLayeredRD::get_format() const {
-	return image_format;
+	return Image::Format(image_format.get());
 }
 
 int TextureLayeredRD::get_width() const {
-	return size.width;
+	return width.get();
 }
 
 int TextureLayeredRD::get_height() const {
-	return size.height;
+	return height.get();
 }
 
 int TextureLayeredRD::get_layers() const {
-	return (int)layers;
+	return (int)layers.get();
 }
 
 bool TextureLayeredRD::has_mipmaps() const {
-	return mipmaps > 1;
+	return mipmaps.get() > 1;
+}
+
+RSE::TextureLayeredType TextureLayeredRD::_rs_layer_type() const {
+	switch (layer_type) {
+		case LAYERED_TYPE_CUBEMAP:
+			return RSE::TEXTURE_LAYERED_CUBEMAP;
+		case LAYERED_TYPE_CUBEMAP_ARRAY:
+			return RSE::TEXTURE_LAYERED_CUBEMAP_ARRAY;
+		default:
+			return RSE::TEXTURE_LAYERED_2D_ARRAY;
+	}
 }
 
 RID TextureLayeredRD::get_rid() const {
 	if (texture_rid.is_null()) {
-		// We are in trouble, create something temporary.
-		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
+		// Until the rendering thread fills it, a placeholder.
+		texture_rid = RenderingServer::get_singleton()->texture_2d_layered_placeholder_create(_rs_layer_type());
 	}
 
 	return texture_rid;
 }
 
 Ref<Image> TextureLayeredRD::get_layer_data(int p_layer) const {
-	ERR_FAIL_INDEX_V(p_layer, (int)layers, Ref<Image>());
+	ERR_FAIL_INDEX_V(p_layer, (int)layers.get(), Ref<Image>());
 	return RS::get_singleton()->texture_2d_layer_get(texture_rid, p_layer);
 }
 
 void TextureLayeredRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
+	if (RS::get_singleton()->is_on_render_thread() && !Thread::is_main_thread()) {
+		ERR_FAIL_COND_MSG(texture_rid.is_null() || p_texture_rd_rid.is_null(), "On the rendering thread, set_texture_rd_rid only fills a texture whose owner already has the RID (call get_rid() first); it does not create or clear it.");
+	}
+	texture_rd_rid.set(p_texture_rd_rid.get_id());
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureLayeredRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureLayeredRD::_set_texture_rd_rid).bind(get_rid(), p_texture_rd_rid));
 	} else if (texture_rid.is_valid()) {
+		// (queued after any pending _set_texture_rd_rid: the texture goes, and then the description)
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
-		image_format = Image::FORMAT_MAX;
-		size = Size2i();
-		layers = 0;
-		mipmaps = 0;
-
-		notify_property_list_changed();
-		emit_changed();
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureLayeredRD::_clear_description));
 	}
 }
 
-void TextureLayeredRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void TextureLayeredRD::_set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RD::get_singleton());
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 
-	RSE::TextureLayeredType rs_layer_type;
 	RD::TextureFormat tf = RD::get_singleton()->texture_get_format(p_texture_rd_rid);
 	ERR_FAIL_COND(tf.texture_type != RD::TEXTURE_TYPE_2D_ARRAY && tf.texture_type != RD::TEXTURE_TYPE_CUBE && tf.texture_type != RD::TEXTURE_TYPE_CUBE_ARRAY);
 	ERR_FAIL_COND(tf.depth > 1);
 	switch (layer_type) {
 		case LAYERED_TYPE_2D_ARRAY: {
 			ERR_FAIL_COND(tf.array_layers <= 1);
-			rs_layer_type = RSE::TEXTURE_LAYERED_2D_ARRAY;
 		} break;
 		case LAYERED_TYPE_CUBEMAP: {
 			ERR_FAIL_COND(tf.array_layers != 6);
-			rs_layer_type = RSE::TEXTURE_LAYERED_CUBEMAP;
 		} break;
 		case LAYERED_TYPE_CUBEMAP_ARRAY: {
 			ERR_FAIL_COND((tf.array_layers == 0) || ((tf.array_layers % 6) != 0));
-			rs_layer_type = RSE::TEXTURE_LAYERED_CUBEMAP_ARRAY;
 		} break;
 		default: {
 			ERR_FAIL_MSG("Unknown layer type selected");
 		} break;
 	}
 
-	size.width = tf.width;
-	size.height = tf.height;
-	layers = tf.array_layers;
-	mipmaps = tf.mipmaps;
+	RS::get_singleton()->texture_replace(p_texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid, _rs_layer_type()));
 
-	texture_rd_rid = p_texture_rd_rid;
+	width.set(tf.width);
+	height.set(tf.height);
+	layers.set(tf.array_layers);
+	mipmaps.set(tf.mipmaps);
+	image_format.set(RS::get_singleton()->texture_get_format(p_texture_rid));
 
-	if (texture_rid.is_valid()) {
-		RS::get_singleton()->texture_replace(texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid, rs_layer_type));
-	} else {
-		texture_rid = RS::get_singleton()->texture_rd_create(p_texture_rd_rid, rs_layer_type);
-	}
+	notify_property_list_changed();
+	emit_changed();
+}
 
-	image_format = RS::get_singleton()->texture_get_format(texture_rid);
+void TextureLayeredRD::_clear_description() {
+	image_format.set(Image::FORMAT_MAX);
+	width.set(0);
+	height.set(0);
+	layers.set(0);
+	mipmaps.set(0);
 
 	notify_property_list_changed();
 	emit_changed();
 }
 
 RID TextureLayeredRD::get_texture_rd_rid() const {
-	return texture_rd_rid;
+	return RID::from_uint64(texture_rd_rid.get());
 }
 
 TextureLayeredRD::TextureLayeredRD(LayeredType p_layer_type) {
 	layer_type = p_layer_type;
-	size = Size2i();
-	image_format = Image::FORMAT_MAX;
-	layers = 0;
-	mipmaps = 0;
 }
 
 TextureLayeredRD::~TextureLayeredRD() {
@@ -272,29 +296,29 @@ void Texture3DRD::_bind_methods() {
 }
 
 Image::Format Texture3DRD::get_format() const {
-	return image_format;
+	return Image::Format(image_format.get());
 }
 
 int Texture3DRD::get_width() const {
-	return size.x;
+	return width.get();
 }
 
 int Texture3DRD::get_height() const {
-	return size.y;
+	return height.get();
 }
 
 int Texture3DRD::get_depth() const {
-	return size.z;
+	return depth.get();
 }
 
 bool Texture3DRD::has_mipmaps() const {
-	return mipmaps > 1;
+	return mipmaps.get() > 1;
 }
 
 RID Texture3DRD::get_rid() const {
 	if (texture_rid.is_null()) {
-		// We are in trouble, create something temporary.
-		texture_rid = RenderingServer::get_singleton()->texture_2d_placeholder_create();
+		// Until the rendering thread fills it, a placeholder.
+		texture_rid = RenderingServer::get_singleton()->texture_3d_placeholder_create();
 	}
 
 	return texture_rid;
@@ -303,21 +327,21 @@ RID Texture3DRD::get_rid() const {
 void Texture3DRD::set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RS::get_singleton());
 
+	if (RS::get_singleton()->is_on_render_thread() && !Thread::is_main_thread()) {
+		ERR_FAIL_COND_MSG(texture_rid.is_null() || p_texture_rd_rid.is_null(), "On the rendering thread, set_texture_rd_rid only fills a texture whose owner already has the RID (call get_rid() first); it does not create or clear it.");
+	}
+	texture_rd_rid.set(p_texture_rd_rid.get_id());
 	if (p_texture_rd_rid.is_valid()) {
-		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture3DRD::_set_texture_rd_rid).bind(p_texture_rd_rid));
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture3DRD::_set_texture_rd_rid).bind(get_rid(), p_texture_rd_rid));
 	} else if (texture_rid.is_valid()) {
+		// (queued after any pending _set_texture_rd_rid: the texture goes, and then the description)
 		RS::get_singleton()->free_rid(texture_rid);
 		texture_rid = RID();
-		image_format = Image::FORMAT_MAX;
-		size = Vector3i();
-		mipmaps = 0;
-
-		notify_property_list_changed();
-		emit_changed();
+		RS::get_singleton()->call_on_render_thread(callable_mp(this, &Texture3DRD::_clear_description));
 	}
 }
 
-void Texture3DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
+void Texture3DRD::_set_texture_rd_rid(RID p_texture_rid, RID p_texture_rd_rid) {
 	ERR_FAIL_NULL(RD::get_singleton());
 	ERR_FAIL_COND(!RD::get_singleton()->texture_is_valid(p_texture_rd_rid));
 
@@ -325,33 +349,34 @@ void Texture3DRD::_set_texture_rd_rid(RID p_texture_rd_rid) {
 	ERR_FAIL_COND(tf.texture_type != RD::TEXTURE_TYPE_3D);
 	ERR_FAIL_COND(tf.array_layers > 1);
 
-	size.x = tf.width;
-	size.y = tf.height;
-	size.z = tf.depth;
-	mipmaps = tf.mipmaps;
+	RS::get_singleton()->texture_replace(p_texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid));
 
-	texture_rd_rid = p_texture_rd_rid;
+	width.set(tf.width);
+	height.set(tf.height);
+	depth.set(tf.depth);
+	mipmaps.set(tf.mipmaps);
+	image_format.set(RS::get_singleton()->texture_get_format(p_texture_rid));
 
-	if (texture_rid.is_valid()) {
-		RS::get_singleton()->texture_replace(texture_rid, RS::get_singleton()->texture_rd_create(p_texture_rd_rid));
-	} else {
-		texture_rid = RS::get_singleton()->texture_rd_create(p_texture_rd_rid);
-	}
+	notify_property_list_changed();
+	emit_changed();
+}
 
-	image_format = RS::get_singleton()->texture_get_format(texture_rid);
+void Texture3DRD::_clear_description() {
+	image_format.set(Image::FORMAT_MAX);
+	width.set(0);
+	height.set(0);
+	depth.set(0);
+	mipmaps.set(0);
 
 	notify_property_list_changed();
 	emit_changed();
 }
 
 RID Texture3DRD::get_texture_rd_rid() const {
-	return texture_rd_rid;
+	return RID::from_uint64(texture_rd_rid.get());
 }
 
 Texture3DRD::Texture3DRD() {
-	image_format = Image::FORMAT_MAX;
-	size = Vector3i();
-	mipmaps = 0;
 }
 
 Texture3DRD::~Texture3DRD() {
