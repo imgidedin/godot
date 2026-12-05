@@ -595,6 +595,14 @@ def add_library(env, name, sources, **args):
 def add_program(env, name, sources, **args):
     program = env.Program(name, sources, **args)
     env.NoCache(program)
+    # A thin archive (`ar --thin`) stores only its members' paths, sizes and the symbol table, not their
+    # contents: an edit that keeps an object's size and symbols gives a byte-identical archive, and the
+    # content signature (MD5-timestamp) of the archive alone would skip the relink. The program depends on
+    # the objects of each archive it links, so it relinks exactly when one of them changed.
+    if "--thin" in env["ARFLAGS"]:
+        for lib in env.Flatten(args.get("LIBS", env["LIBS"])):
+            if not isinstance(lib, str) and lib.has_builder():
+                env.Depends(program, lib.sources)
     return program
 
 
