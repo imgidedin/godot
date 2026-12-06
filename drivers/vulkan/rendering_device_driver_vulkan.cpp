@@ -1675,9 +1675,8 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 }
 
 Error RenderingDeviceDriverVulkan::_initialize_pipeline_cache() {
-	pipelines_cache.buffer.resize(sizeof(PipelineCacheHeader));
-	PipelineCacheHeader *header = (PipelineCacheHeader *)(pipelines_cache.buffer.ptrw());
-	*header = {};
+	PipelineCacheHeader *header = &pipelines_cache.header;
+	memset(header, 0, sizeof(PipelineCacheHeader)); // Padding included: the header is written to disk as is.
 	header->magic = 868 + VK_PIPELINE_CACHE_HEADER_VERSION_ONE;
 	header->device_id = physical_device_properties.deviceID;
 	header->vendor_id = physical_device_properties.vendorID;
@@ -5658,7 +5657,7 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 	caching_instance_count++;
 
 	pipelines_cache.current_size = 0;
-	pipelines_cache.buffer.resize(sizeof(PipelineCacheHeader));
+	const uint8_t *initial_data = nullptr;
 
 	// Parse.
 	{
@@ -5673,7 +5672,7 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 			} else {
 				const uint8_t *loaded_buffer_start = p_data.ptr() + sizeof(PipelineCacheHeader);
 				uint32_t loaded_buffer_size = p_data.size() - sizeof(PipelineCacheHeader);
-				const PipelineCacheHeader *current_header = (PipelineCacheHeader *)pipelines_cache.buffer.ptr();
+				const PipelineCacheHeader *current_header = &pipelines_cache.header;
 				if (loaded_header->data_hash != hash_murmur3_buffer(loaded_buffer_start, loaded_buffer_size) ||
 						loaded_header->data_size != loaded_buffer_size ||
 						loaded_header->vendor_id != current_header->vendor_id ||
@@ -5684,7 +5683,7 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 					print_verbose("Invalid Vulkan pipelines cache header. This may be due to an engine change, GPU change or graphics driver version change. Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");
 				} else {
 					pipelines_cache.current_size = loaded_buffer_size;
-					pipelines_cache.buffer = p_data;
+					initial_data = loaded_buffer_start;
 				}
 			}
 		}
@@ -5694,8 +5693,9 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 	{
 		VkPipelineCacheCreateInfo cache_info = {};
 		cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-		cache_info.initialDataSize = pipelines_cache.buffer.size() - sizeof(PipelineCacheHeader);
-		cache_info.pInitialData = pipelines_cache.buffer.ptr() + sizeof(PipelineCacheHeader);
+		// The driver copies the initial data; p_data is not needed afterwards.
+		cache_info.initialDataSize = pipelines_cache.current_size;
+		cache_info.pInitialData = initial_data;
 
 		VkResult err = vkCreatePipelineCache(vk_device, &cache_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE), &pipelines_cache.vk_cache);
 		if (err != VK_SUCCESS) {
@@ -5732,20 +5732,24 @@ size_t RenderingDeviceDriverVulkan::pipeline_cache_query_size() {
 Vector<uint8_t> RenderingDeviceDriverVulkan::pipeline_cache_serialize() {
 	DEV_ASSERT(pipelines_cache.vk_cache);
 
-	pipelines_cache.buffer.resize(pipelines_cache.current_size + sizeof(PipelineCacheHeader));
+	// A new buffer each time, owned by the caller: it is freed once written, instead of staying alive
+	// until the next serialization.
+	Vector<uint8_t> buffer;
+	buffer.resize(pipelines_cache.current_size + sizeof(PipelineCacheHeader));
 
-	VkResult err = vkGetPipelineCacheData(vk_device, pipelines_cache.vk_cache, &pipelines_cache.current_size, pipelines_cache.buffer.ptrw() + sizeof(PipelineCacheHeader));
+	VkResult err = vkGetPipelineCacheData(vk_device, pipelines_cache.vk_cache, &pipelines_cache.current_size, buffer.ptrw() + sizeof(PipelineCacheHeader));
 	// Incomplete is OK because the cache may have grown since the size was queried (unless when exiting).
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, Vector<uint8_t>(), vformat("Couldn't get Vulkan pipeline cache data (VkResult error %d).", err));
 
 	// The real buffer size may now be bigger than the updated current_size.
 	// We take into account the new size but keep the buffer resized in a worst-case fashion.
 
-	PipelineCacheHeader *header = (PipelineCacheHeader *)pipelines_cache.buffer.ptrw();
+	PipelineCacheHeader *header = (PipelineCacheHeader *)buffer.ptrw();
+	memcpy(header, &pipelines_cache.header, sizeof(PipelineCacheHeader));
 	header->data_size = pipelines_cache.current_size;
-	header->data_hash = hash_murmur3_buffer(pipelines_cache.buffer.ptr() + sizeof(PipelineCacheHeader), pipelines_cache.current_size);
+	header->data_hash = hash_murmur3_buffer(buffer.ptr() + sizeof(PipelineCacheHeader), pipelines_cache.current_size);
 
-	return pipelines_cache.buffer;
+	return buffer;
 }
 
 /*******************/

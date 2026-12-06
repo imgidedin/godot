@@ -646,7 +646,10 @@ private:
 	struct PipelineCache {
 		String file_path;
 		size_t current_size = 0;
-		Vector<uint8_t> buffer; // Header then data.
+		// This device's header (data size and hash are filled per serialization). The cache data itself
+		// lives only in the driver: the file read at startup and each serialized blob belong to the caller
+		// and are freed once used, instead of being kept for the whole run (hundreds of MiB).
+		PipelineCacheHeader header;
 		VkPipelineCache vk_cache = VK_NULL_HANDLE;
 	};
 
