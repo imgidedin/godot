@@ -1965,7 +1965,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		if (p_render_data->scene_data->calculate_motion_vectors) {
 			color_pass_flags |= COLOR_PASS_FLAG_MOTION_VECTORS;
-			scene_shader.enable_advanced_shader_group();
+			// Only the motion vector variants: the other advanced features enable their group below, when used.
+			scene_shader.enable_motion_vectors_shader_group(p_render_data->scene_data->view_count > 1);
 
 			// Indicate pipelines for motion vectors are required.
 			global_pipeline_data_required.use_motion_vectors = true;
@@ -5399,6 +5400,7 @@ void RenderForwardClustered::enable_features(BitField<FeatureBits> p_feature_bit
 
 	if (p_feature_bits.has_flag(FEATURE_ADVANCED_BIT)) {
 		scene_shader.enable_advanced_shader_group(p_feature_bits.has_flag(FEATURE_MULTIVIEW_BIT));
+		scene_shader.enable_motion_vectors_shader_group(p_feature_bits.has_flag(FEATURE_MULTIVIEW_BIT));
 	}
 
 	if (p_feature_bits.has_flag(FEATURE_VRS_BIT)) {

@@ -677,9 +677,15 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 			// Assign a group based on what features this pass contains.
 			ShaderGroup group = SHADER_GROUP_BASE;
-			bool advanced_group = (i & SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR) || (i & SHADER_COLOR_PASS_FLAG_LIGHTMAP) || (i & SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
+			const int advanced_flags = i & (SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR | SHADER_COLOR_PASS_FLAG_LIGHTMAP | SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
+			bool motion_vectors_group = advanced_flags == SHADER_COLOR_PASS_FLAG_MOTION_VECTORS;
+			bool advanced_group = advanced_flags != 0 && !motion_vectors_group;
 			bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
-			if (advanced_group && multiview_group) {
+			if (motion_vectors_group && multiview_group) {
+				group = SHADER_GROUP_MOTION_VECTORS_MULTIVIEW;
+			} else if (motion_vectors_group) {
+				group = SHADER_GROUP_MOTION_VECTORS;
+			} else if (advanced_group && multiview_group) {
 				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
 			} else if (advanced_group) {
 				group = SHADER_GROUP_ADVANCED;
@@ -1036,6 +1042,13 @@ void SceneShaderForwardClustered::enable_advanced_shader_group(bool p_needs_mult
 		shader.enable_group(SHADER_GROUP_ADVANCED_MULTIVIEW);
 	}
 	shader.enable_group(SHADER_GROUP_ADVANCED);
+}
+
+void SceneShaderForwardClustered::enable_motion_vectors_shader_group(bool p_needs_multiview) {
+	if (p_needs_multiview || RendererCompositorRD::get_singleton()->is_xr_enabled()) {
+		shader.enable_group(SHADER_GROUP_MOTION_VECTORS_MULTIVIEW);
+	}
+	shader.enable_group(SHADER_GROUP_MOTION_VECTORS);
 }
 
 bool SceneShaderForwardClustered::is_multiview_shader_group_enabled() const {
