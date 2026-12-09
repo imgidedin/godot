@@ -158,6 +158,11 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 			memdelete(p_task->template_userdata);
 		} else {
 			p_task->callable.call();
+			// Drop what the task ran as soon as it has run, as group tasks and template tasks already do.
+			// Otherwise a task nobody awaits keeps its Callable (a script lambda, and the script it is the
+			// last owner of) until finish(), after the scripting languages are gone, and freeing it there
+			// crashes. Its captures are also released here, not on the thread that awaits the task.
+			p_task->callable = Callable();
 		}
 
 		task_mutex.lock();
@@ -1028,6 +1033,17 @@ void WorkerThreadPool::exit_languages_threads() {
 	_switch_runlevel(RUNLEVEL_PRE_EXIT_LANGUAGES);
 	while (runlevel_data.pre_exit_languages.num_idle_threads != threads.size()) {
 		control_cond_var.wait(lock);
+	}
+
+	// Every task must be awaited (wait_for_task_completion) to be freed. A Callable task (the kind scripts
+	// add) that ran and was never awaited is a bug of whoever added it: name it. Native and template tasks
+	// are left out: engine servers await theirs later in the cleanup. (Pump tasks are still running here.)
+	for (const KeyValue<TaskID, Task *> &E : tasks) {
+		const Task *task = E.value;
+		bool callable_task = !task->native_func && !task->template_userdata;
+		if (callable_task && task->completed && !task->waiting_user && !task->waiting_pool) {
+			ERR_PRINT(vformat("WorkerThreadPool task completed but never awaited with wait_for_task_completion(): \"%s\".", task->description));
+		}
 	}
 
 	// Wait until all threads have detached from scripting languages.
