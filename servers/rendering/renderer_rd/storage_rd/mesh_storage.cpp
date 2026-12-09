@@ -2119,7 +2119,11 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 	ERR_FAIL_COND(p_buffer.size() != (multimesh->instances * (int)multimesh->stride_cache));
 
 	bool used_motion_vectors = multimesh->motion_vectors_enabled;
-	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
+	// Only 3D transforms get the double buffer for motion vectors, as in multimesh_instance_set_transform
+	// (the 2D setter never enables it). The canvas renderer always reads the instances from the start of
+	// the buffer, so a 2D multimesh written here while any viewport used motion vectors drew the previous
+	// frame's data on every other frame.
+	bool uses_motion_vectors = multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D && ((RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0));
 	if (uses_motion_vectors) {
 		_multimesh_enable_motion_vectors(multimesh);
 	}
