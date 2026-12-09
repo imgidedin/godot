@@ -7568,6 +7568,10 @@ Error DisplayServerWindows::_create_window(DisplayServerEnums::WindowID p_window
 
 void DisplayServerWindows::_destroy_window(DisplayServerEnums::WindowID p_window_id) {
 	WindowData &wd = windows[p_window_id];
+	if (wd.loading_indicator) {
+		loading_indicator_free(wd.loading_indicator);
+		wd.loading_indicator = nullptr;
+	}
 
 	IPropertyStore *prop_store;
 	HRESULT hr = SHGetPropertyStoreForWindow(wd.hWnd, IID_IPropertyStore, (void **)&prop_store);

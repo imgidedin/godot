@@ -2493,6 +2493,19 @@
 				[b]Warning:[/b] Advanced users only! Adding such a callback to a [Window] node will override its default implementation, which can introduce bugs.
 			</description>
 		</method>
+		<method name="window_set_loading_indicator">
+			<return type="bool" />
+			<param index="0" name="image" type="Image" />
+			<param index="1" name="columns" type="int" />
+			<param index="2" name="frames" type="int" />
+			<param index="3" name="fps" type="float" />
+			<param index="4" name="rect" type="Rect2i" />
+			<param index="5" name="window_id" type="int" default="0" />
+			<param index="6" name="first_frame" type="int" default="0" />
+			<description>
+				Displays an RGBA8 atlas with premultiplied alpha in client pixels above the window and animates it on the desktop compositor. Frames are read in row-major order, starting at zero-based [param first_frame]. Reusing the same image, grid and frame rate only repositions the indicator. The window keeps its compositor device and the last uploaded image: showing the same image again does not upload it, so pass a new [Image] to change the pixels. Pass [code]null[/code] to hide it. Returns [code]false[/code] when unsupported or on failure. Currently implemented on Windows.
+			</description>
+		</method>
 		<method name="window_set_max_size">
 			<return type="void" />
 			<param index="0" name="max_size" type="Vector2i" />

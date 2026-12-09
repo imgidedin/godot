@@ -192,6 +192,10 @@ class WinRTWindowData;
 
 class JoypadSDL;
 
+struct LoadingIndicatorWindows;
+// Frees the indicator of a window being destroyed (loading_indicator_windows.cpp, where the type is complete).
+void loading_indicator_free(LoadingIndicatorWindows *p_indicator);
+
 class DisplayServerWindows : public DisplayServer {
 	GDSOFTCLASS(DisplayServerWindows, DisplayServer);
 
@@ -288,6 +292,7 @@ class DisplayServerWindows : public DisplayServer {
 
 	struct WindowData {
 		HWND hWnd;
+		LoadingIndicatorWindows *loading_indicator = nullptr;
 		DisplayServerEnums::WindowID id;
 		bool refresh_moved = true; // moved since the rate was last told to the rendering device (_tell_refresh_rates)
 		int refresh_screen = -2; // the screen whose rate it was told (-2: none yet)
@@ -691,6 +696,7 @@ public:
 	virtual DisplayServerEnums::WindowMode window_get_mode(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 
 	virtual void window_set_icon(const Ref<Image> &p_icon, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) override;
+	virtual bool window_set_loading_indicator(const Ref<Image> &p_image, int p_columns, int p_frames, double p_fps, const Rect2i &p_rect, DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID, int p_first_frame = 0) override;
 
 	virtual bool window_is_maximize_allowed(DisplayServerEnums::WindowID p_window = DisplayServerEnums::MAIN_WINDOW_ID) const override;
 

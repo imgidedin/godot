@@ -11,10 +11,12 @@ import platform_windows_builders
 from methods import get_compiler_version, redirect_emitter
 
 sources = []
+env.AppendUnique(LIBS=["d3d11", "dcomp"])
 
 common_win = [
     "os_windows.cpp",
     "display_server_windows.cpp",
+    "loading_indicator_windows.cpp",
     "key_mapping_windows.cpp",
     "windows_terminal_logger.cpp",
     "windows_utils.cpp",
