@@ -54,6 +54,56 @@ WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
 thread_local WorkerThreadPool::UnlockableLocks WorkerThreadPool::unlockable_locks[MAX_UNLOCKABLE_LOCKS];
 #endif
 
+// Runs the work items of a group task until none are left, posts the group as done if this thread finished
+// the last item, and frees the task (and the group, if this was its last user). Shared by pool threads
+// (_process_task()) and by any thread waiting for the group (wait_for_group_task_completion()).
+void WorkerThreadPool::_run_group_task(Task *p_task) {
+	bool do_post = false;
+
+	while (true) {
+		uint32_t work_index = p_task->group->index.postincrement();
+
+		if (work_index >= p_task->group->max) {
+			break;
+		}
+		if (p_task->native_group_func) {
+			p_task->native_group_func(p_task->native_func_userdata, work_index);
+		} else if (p_task->template_userdata) {
+			p_task->template_userdata->callback_indexed(work_index);
+		} else {
+			p_task->callable.call(work_index);
+		}
+
+		// This is the only way to ensure posting is done when all tasks are really complete.
+		uint32_t completed_amount = p_task->group->completed_index.increment();
+
+		if (completed_amount == p_task->group->max) {
+			do_post = true;
+		}
+	}
+
+	if (do_post && p_task->template_userdata) {
+		memdelete(p_task->template_userdata); // This is no longer needed at this point, so get rid of it.
+	}
+
+	if (do_post) {
+		p_task->group->done_semaphore.post();
+		p_task->group->completed.set_to(true);
+	}
+	uint32_t max_users = p_task->group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
+	uint32_t finished_users = p_task->group->finished.increment();
+
+	if (finished_users == max_users) {
+		// Get rid of the group, because nobody else is using it.
+		MutexLock task_lock(task_mutex);
+		group_allocator.free(p_task->group);
+	}
+
+	// For groups, tasks get rid of themselves.
+	MutexLock task_lock(task_mutex);
+	task_allocator.free(p_task);
+}
+
 void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
@@ -98,52 +148,8 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #endif
 
 	if (p_task->group) {
-		// Handling a group
-		bool do_post = false;
-
-		while (true) {
-			uint32_t work_index = p_task->group->index.postincrement();
-
-			if (work_index >= p_task->group->max) {
-				break;
-			}
-			if (p_task->native_group_func) {
-				p_task->native_group_func(p_task->native_func_userdata, work_index);
-			} else if (p_task->template_userdata) {
-				p_task->template_userdata->callback_indexed(work_index);
-			} else {
-				p_task->callable.call(work_index);
-			}
-
-			// This is the only way to ensure posting is done when all tasks are really complete.
-			uint32_t completed_amount = p_task->group->completed_index.increment();
-
-			if (completed_amount == p_task->group->max) {
-				do_post = true;
-			}
-		}
-
-		if (do_post && p_task->template_userdata) {
-			memdelete(p_task->template_userdata); // This is no longer needed at this point, so get rid of it.
-		}
-
-		if (do_post) {
-			p_task->group->done_semaphore.post();
-			p_task->group->completed.set_to(true);
-		}
-		uint32_t max_users = p_task->group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
-		uint32_t finished_users = p_task->group->finished.increment();
-
-		if (finished_users == max_users) {
-			// Get rid of the group, because nobody else is using it.
-			MutexLock task_lock(task_mutex);
-			group_allocator.free(p_task->group);
-		}
-
-		// For groups, tasks get rid of themselves.
-
+		_run_group_task(p_task);
 		task_mutex.lock();
-		task_allocator.free(p_task);
 	} else {
 		if (p_task->native_func) {
 			p_task->native_func(p_task->native_func_userdata);
@@ -857,14 +863,17 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 	{
 		Group *group = *groupp;
 
-		// A pool thread waiting for a group must not just sleep while tasks of that very group are
-		// still queued: if every pool thread ends up waiting like this (e.g., resource loads that
-		// make ShaderRD compile variants), nobody is left to run the group and the pool deadlocks.
-		// So the waiting thread runs the group's queued tasks itself. Tasks already running elsewhere
-		// are pure group work, so the semaphore wait below is bounded once none are queued.
+		// A thread waiting for a group must not just sleep while tasks of that very group are still
+		// queued. A pool thread waiting like this can deadlock the pool (e.g., resource loads that make
+		// ShaderRD compile variants: if every pool thread ends up waiting, nobody is left to run the
+		// group). Any other thread (the main one) would wait for as long as the pool is busy with
+		// unrelated long tasks, even for a group whose work takes microseconds. So the waiting thread
+		// runs the group's queued tasks itself. Tasks already running elsewhere are pure group work, so
+		// the semaphore wait below is bounded once none are queued.
 		// As in _wait_collaboratively(), the unlockable mutexes stay locked while running tasks and
 		// are only released for the actual sleep.
-		if (thread_ids.has(Thread::get_caller_id())) {
+		const bool pool_thread = thread_ids.has(Thread::get_caller_id());
+		{
 			while (true) {
 				Task *own_task = nullptr;
 				{
@@ -873,6 +882,14 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 						if (E->self()->group == group) {
 							own_task = E->self();
 							task_queue.remove(E);
+							if (!pool_thread && own_task->low_priority) {
+								// It took a low-priority slot when queued for a pool thread, and only _process_task()
+								// gives it back. This thread is not a pool thread: give it back now, to a waiting task.
+								low_priority_threads_used--;
+								if (_try_promote_low_priority_task()) {
+									_notify_threads(nullptr, 1, 0);
+								}
+							}
 							break;
 						}
 					}
@@ -881,7 +898,9 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 							if (E->self()->group == group) {
 								own_task = E->self();
 								low_priority_task_queue.remove(E);
-								low_priority_threads_used++; // As if promoted; _process_task() gives it back.
+								if (pool_thread) {
+									low_priority_threads_used++; // As if promoted; _process_task() gives it back.
+								}
 								break;
 							}
 						}
@@ -890,7 +909,11 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 				if (!own_task) {
 					break;
 				}
-				_process_task(own_task);
+				if (pool_thread) {
+					_process_task(own_task);
+				} else {
+					_run_group_task(own_task); // (not a pool thread: no thread data to keep, only the group's work)
+				}
 			}
 		}
 
