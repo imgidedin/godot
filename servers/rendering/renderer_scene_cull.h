@@ -698,7 +698,8 @@ public:
 	// and the box it covers, in the light's axes of then. What is kept is the still image: the casters
 	// that stand still (not deformed, not moved for KEPT_STILL_FRAMES), drawn on its turn into the
 	// light storage's kept atlas. Every frame it is copied into the shadow atlas and the casters that
-	// move are drawn over it with this camera, so they never cast a shadow of an earlier frame.
+	// move are drawn over it with this camera, so they never cast a shadow of an earlier frame: those
+	// that can cast a shadow where the camera reads the split now (Cull::Shadow::Cascade::slice_frustum).
 	struct DirectionalCascadeCache {
 		bool valid = false;
 		Projection projection;
@@ -1166,6 +1167,11 @@ public:
 			uint32_t caster_mask;
 			struct Cascade {
 				Frustum frustum;
+				// kept split: the box of the camera's slice now, in the axes the split is drawn in (the box a
+				// split not kept culls its casters with). The casters that move are drawn over the still image
+				// every frame, so only those in it and seen by the light culler: those that can cast a shadow
+				// where the camera reads this split now (set_split_cache)
+				Frustum slice_frustum;
 
 				Projection projection;
 				Transform3D transform;
@@ -1176,8 +1182,8 @@ public:
 				real_t range_begin;
 				Vector2 uv_scale;
 				uint32_t caster_mask; // the light's shadow_caster_mask and this split's
-				bool reuse = false; // kept from an earlier frame: not culled nor drawn (set_split_cache)
-				bool kept = false; // drawn to be kept: all casters in its box, none dropped by the camera
+				bool reuse = false; // kept from an earlier frame: only the casters that move are drawn (set_split_cache)
+				bool kept = false; // kept split: its still image takes all casters in its box, none dropped by the camera
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;

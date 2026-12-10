@@ -2255,27 +2255,19 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		//z_vec points against the camera, like in default opengl
 
 		bool kept = use_cache && i >= cache_from;
-		cull.shadows[p_shadow_index].cascades[i].kept = kept;
-		cull.shadows[p_shadow_index].cascades[i].reuse = false;
+		Cull::Shadow::Cascade &cascade = cull.shadows[p_shadow_index].cascades[i];
+		cascade.kept = kept;
+		cascade.reuse = false;
 		uint32_t kept_bit = 1u << (p_shadow_index * 4 + i);
 		bool still_moved = kept_shadow_moved & kept_bit; // a caster of its still image moved
 		kept_shadow_moved &= ~kept_bit;
-		if (kept && i != turn && !still_moved && light->cascade_cache[i].covers(endpoints, z_vec)) {
-			// reused as drawn: its camera and box of then (the shader reads it with them); the casters
-			// that move are drawn over it in that box
-			const DirectionalCascadeCache &cc = light->cascade_cache[i];
-			Cull::Shadow::Cascade &c = cull.shadows[p_shadow_index].cascades[i];
-			c.reuse = true;
-			c.frustum = Frustum(cc.planes);
-			c.projection = cc.projection;
-			c.transform = cc.transform;
-			c.zfar = cc.zfar;
-			c.split = distances[i + 1];
-			c.shadow_texel_size = cc.shadow_texel_size;
-			c.bias_scale = cc.bias_scale;
-			c.range_begin = cc.z_top - cc.z_vec.dot(p_cam_transform.origin);
-			c.uv_scale = cc.uv_scale;
-			continue;
+		const DirectionalCascadeCache &cache = light->cascade_cache[i];
+		bool reuse = kept && i != turn && !still_moved && cache.covers(endpoints, z_vec);
+		if (reuse) {
+			// in the axes it was drawn in (covers: the light turned less than ~1 degree since)
+			x_vec = cache.x_vec;
+			y_vec = cache.y_vec;
+			z_vec = cache.z_vec;
 		}
 
 		real_t x_min = 0.f, x_max = 0.f;
@@ -2321,27 +2313,76 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			}
 		}
 
+		// the culling planes of a box in the light's axes, from its far side (z_min: casters further than
+		// the far-light plane are not needed) to the light
+		auto box_planes = [&](real_t p_x_min, real_t p_x_max, real_t p_y_min, real_t p_y_max, real_t p_z_min) {
+			Vector<Plane> planes;
+			planes.resize(6);
+			//right/left
+			planes.write[0] = Plane(x_vec, p_x_max);
+			planes.write[1] = Plane(-x_vec, -p_x_min);
+			//top/bottom
+			planes.write[2] = Plane(y_vec, p_y_max);
+			planes.write[3] = Plane(-y_vec, -p_y_min);
+			//near/far
+			planes.write[4] = Plane(z_vec, z_max + 1e6);
+			planes.write[5] = Plane(-z_vec, -p_z_min);
+			return planes;
+		};
+
 		real_t radius = 0;
 		real_t soft_shadow_expand = 0;
 		Vector3 center;
 
+		//camera viewport stuff
+
+		for (int j = 0; j < 8; j++) {
+			center += endpoints[j];
+		}
+		center /= 8.0;
+
+		//center=x_vec*(x_max-x_min)*0.5 + y_vec*(y_max-y_min)*0.5 + z_vec*(z_max-z_min)*0.5;
+
+		for (int j = 0; j < 8; j++) {
+			real_t d = center.distance_to(endpoints[j]);
+			if (d > radius) {
+				radius = d;
+			}
+		}
+
+		// how much the soft shadow widens the box of a split of this radius
+		float soft_shadow_angle = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE);
+		auto soft_expand = [&](real_t p_radius) -> real_t {
+			if (soft_shadow_angle <= 0.0) {
+				return 0;
+			}
+			float z_range = (z_vec.dot(center) + p_radius + pancake_size) - (z_vec.dot(center) - p_radius);
+			return Math::tan(Math::deg_to_rad(soft_shadow_angle)) * z_range;
+		};
+
+		// the box of the camera's slice, widened by the soft shadow of a split not kept: the casters that can
+		// cast a shadow where the camera reads this split now
+		real_t slice_expand = soft_expand(radius * texture_size / (texture_size - 2.0));
+		Vector<Plane> slice_planes = box_planes(x_min - slice_expand, x_max + slice_expand, y_min - slice_expand, y_max + slice_expand, z_min);
+		cascade.slice_frustum = Frustum(slice_planes);
+
+		if (reuse) {
+			// reused as drawn: its camera and box of then (the shader reads it with them); the casters
+			// that move are drawn over it, those in the slice's box (slice_frustum)
+			cascade.reuse = true;
+			cascade.frustum = Frustum(cache.planes);
+			cascade.projection = cache.projection;
+			cascade.transform = cache.transform;
+			cascade.zfar = cache.zfar;
+			cascade.split = distances[i + 1];
+			cascade.shadow_texel_size = cache.shadow_texel_size;
+			cascade.bias_scale = cache.bias_scale;
+			cascade.range_begin = cache.z_top - cache.z_vec.dot(p_cam_transform.origin);
+			cascade.uv_scale = cache.uv_scale;
+			continue;
+		}
+
 		{
-			//camera viewport stuff
-
-			for (int j = 0; j < 8; j++) {
-				center += endpoints[j];
-			}
-			center /= 8.0;
-
-			//center=x_vec*(x_max-x_min)*0.5 + y_vec*(y_max-y_min)*0.5 + z_vec*(z_max-z_min)*0.5;
-
-			for (int j = 0; j < 8; j++) {
-				real_t d = center.distance_to(endpoints[j]);
-				if (d > radius) {
-					radius = d;
-				}
-			}
-
 			if (kept) {
 				radius *= 1.0 + cache_margin; // room for the camera to move and turn while it is kept
 			}
@@ -2349,20 +2390,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 			z_min_cam = z_vec.dot(center) - radius;
 
-			{
-				float soft_shadow_angle = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE);
-
-				if (soft_shadow_angle > 0.0) {
-					float z_range = (z_vec.dot(center) + radius + pancake_size) - z_min_cam;
-					soft_shadow_expand = Math::tan(Math::deg_to_rad(soft_shadow_angle)) * z_range;
-
-					x_max += soft_shadow_expand;
-					y_max += soft_shadow_expand;
-
-					x_min -= soft_shadow_expand;
-					y_min -= soft_shadow_expand;
-				}
-			}
+			soft_shadow_expand = soft_expand(radius);
 
 			// This trick here is what stabilizes the shadow (make potential jaggies to not move)
 			// at the cost of some wasted resolution. Still, the quality increase is very well worth it.
@@ -2373,29 +2401,10 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			y_min_cam = Math::snapped(y_vec.dot(center) - radius - soft_shadow_expand, unit);
 		}
 
-		// a kept split takes the casters of its whole box: the camera may move inside it before it is redrawn
-		if (kept) {
-			x_min = x_min_cam;
-			x_max = x_max_cam;
-			y_min = y_min_cam;
-			y_max = y_max_cam;
-			z_min = MIN(z_min, z_min_cam);
-		}
-
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
 
-		Vector<Plane> light_frustum_planes;
-		light_frustum_planes.resize(6);
-
-		//right/left
-		light_frustum_planes.write[0] = Plane(x_vec, x_max);
-		light_frustum_planes.write[1] = Plane(-x_vec, -x_min);
-		//top/bottom
-		light_frustum_planes.write[2] = Plane(y_vec, y_max);
-		light_frustum_planes.write[3] = Plane(-y_vec, -y_min);
-		//near/far
-		light_frustum_planes.write[4] = Plane(z_vec, z_max + 1e6);
-		light_frustum_planes.write[5] = Plane(-z_vec, -z_min); // z_min is ok, since casters further than far-light plane are not needed
+		// a kept split takes the casters of its whole box: the camera may move inside it before it is redrawn
+		Vector<Plane> light_frustum_planes = kept ? box_planes(x_min_cam, x_max_cam, y_min_cam, y_max_cam, MIN(z_min, z_min_cam)) : slice_planes;
 
 		// a pre pass will need to be needed to determine the actual z-near to be used
 
@@ -3324,7 +3333,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
 					const Cull::Shadow::Cascade &cascade = cull_data.cull->shadows[j].cascades[k];
-					// (a kept split takes every caster in its box, also those the camera does not see a shadow of now)
+					// (a kept split's still image takes every caster in its box, also those the camera does not see a shadow of now)
 					if (!cascade.kept && !light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
@@ -3332,28 +3341,32 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 
 						if (((1 << base_type) & RSE::INSTANCE_GEOMETRY_MASK) && idata.flags & InstanceData::FLAG_CAST_SHADOWS && (LAYER_CHECK & cascade.caster_mask)) {
-							mesh_visible = true;
 							if (!cascade.kept) {
+								mesh_visible = true;
 								cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
 								continue;
 							}
 							// kept split (DirectionalCascadeCache): what moves (deformed by a skeleton or blend
 							// shapes, particles, or moved less than KEPT_STILL_FRAMES ago) is drawn every frame;
 							// what stands still goes into the still image when the split is drawn, and if it is
-							// not in it (it came after), it is drawn every frame until then
+							// not in it (it came after), it is drawn every frame until then. What is drawn every
+							// frame is only what can cast a shadow where the camera reads this split now: the
+							// casters a split not kept would take (the slice's box and the light culler)
 							Instance *ins = idata.instance;
 							uint32_t bit = 1u << (j * 4 + k);
 							bool moving = (idata.flags & InstanceData::FLAG_USES_MESH_INSTANCE) || base_type == RSE::INSTANCE_PARTICLES || ins->moved_frame + KEPT_STILL_FRAMES > frame_number;
-							if (cascade.reuse) {
-								if (moving || !(ins->kept_shadow_bits & bit)) {
-									cull_result.directional_shadows[j].cascade_moving_instances[k].push_back(idata.instance_geometry);
-								}
-							} else if (moving) {
-								ins->kept_shadow_bits &= ~bit;
-								cull_result.directional_shadows[j].cascade_moving_instances[k].push_back(idata.instance_geometry);
-							} else {
+							if (!moving && !cascade.reuse) {
 								ins->kept_shadow_bits |= bit;
+								mesh_visible = true;
 								cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
+								continue;
+							}
+							if (moving && !cascade.reuse) {
+								ins->kept_shadow_bits &= ~bit;
+							}
+							if ((moving || !(ins->kept_shadow_bits & bit)) && IN_FRUSTUM(cascade.slice_frustum) && light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) {
+								mesh_visible = true;
+								cull_result.directional_shadows[j].cascade_moving_instances[k].push_back(idata.instance_geometry);
 							}
 						}
 					}
