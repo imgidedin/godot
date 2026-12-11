@@ -670,6 +670,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["ALPHA_HASH_SCALE"] = "alpha_hash_scale_highp";
 		actions.renames["ALPHA_ANTIALIASING_EDGE"] = "alpha_antialiasing_edge_highp";
 		actions.renames["ALPHA_TEXTURE_COORDINATE"] = "alpha_texture_coordinate";
+		actions.renames["MOTION_VECTOR_ALPHA"] = "motion_vector_alpha"; // No motion vectors in this renderer.
 
 		//builtins
 
@@ -787,6 +788,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.usage_defines["ALPHA_HASH_SCALE"] = "#define ALPHA_HASH_USED\n";
 		actions.usage_defines["ALPHA_ANTIALIASING_EDGE"] = "#define ALPHA_ANTIALIASING_EDGE_USED\n";
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
+		actions.usage_defines["MOTION_VECTOR_ALPHA"] = "#define MOTION_VECTOR_ALPHA_USED\n";
 		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED";
 
 		actions.usage_defines["SSS_STRENGTH"] = "#define ENABLE_SSS\n";

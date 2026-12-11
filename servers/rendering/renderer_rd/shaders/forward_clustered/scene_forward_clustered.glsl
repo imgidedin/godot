@@ -1088,7 +1088,9 @@ layout(location = 0) out vec4 frag_color;
 #endif // RENDER DEPTH
 
 #ifdef MOTION_VECTORS
-layout(location = 2) out vec2 motion_vector;
+// The alpha is the transparent pass's decision to write (see the end of fragment_shader); the attachment has
+// only the two components of the vector.
+layout(location = 2) out vec4 motion_vector;
 #endif
 
 #include "../scene_forward_aa_inc.glsl"
@@ -1327,6 +1329,10 @@ void fragment_shader(in SceneData scene_data) {
 	float alpha_antialiasing_edge = 0.0;
 	vec2 alpha_texture_coordinate = vec2(0.0, 0.0);
 #endif // ALPHA_ANTIALIASING_EDGE_USED
+
+#ifdef MOTION_VECTOR_ALPHA_USED
+	float motion_vector_alpha = 1.0;
+#endif // MOTION_VECTOR_ALPHA_USED
 
 	mat4 inv_view_matrix = transpose(mat4(scene_data.inv_view_matrix[0],
 			scene_data.inv_view_matrix[1],
@@ -3156,7 +3162,15 @@ void fragment_shader(in SceneData scene_data) {
 	vec2 position_uv = position_clip * vec2(0.5, 0.5);
 	vec2 prev_position_uv = prev_position_clip * vec2(0.5, 0.5);
 
-	motion_vector = prev_position_uv - position_uv;
+	// In the transparent pass this surface's vector replaces the pixel's where it owns at least half of the
+	// pixel (MOTION_VECTOR_ALPHA >= 0.5): the alpha is 0 or 1 and the blend of the attachment keeps one of the
+	// two vectors (SceneShaderForwardClustered::ShaderData::_create_pipeline). The opaque pass doesn't blend.
+#ifdef MOTION_VECTOR_ALPHA_USED
+	float motion_vector_write = motion_vector_alpha >= 0.5 ? 1.0 : 0.0;
+#else
+	float motion_vector_write = 1.0;
+#endif
+	motion_vector = vec4(prev_position_uv - position_uv, 0.0, motion_vector_write);
 #endif
 }
 

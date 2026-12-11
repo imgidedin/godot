@@ -83,6 +83,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
 	uses_z_clip_scale = false;
+	uses_motion_vector_alpha = false;
 
 	int depth_drawi = DEPTH_DRAW_OPAQUE;
 
@@ -127,6 +128,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["ALPHA_HASH_SCALE"] = &uses_alpha_clip;
 	actions.usage_flag_pointers["ALPHA_ANTIALIASING_EDGE"] = &uses_alpha_antialiasing;
 	actions.usage_flag_pointers["ALPHA_TEXTURE_COORDINATE"] = &uses_alpha_antialiasing;
+	actions.usage_flag_pointers["MOTION_VECTOR_ALPHA"] = &uses_motion_vector_alpha;
 	actions.render_mode_flags["depth_prepass_alpha"] = &uses_depth_prepass_alpha;
 
 	actions.usage_flag_pointers["SSS_STRENGTH"] = &uses_sss;
@@ -310,7 +312,7 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 				shader_flags |= SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR;
 			}
 
-			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) {
+			if (writes_motion_vectors(p_color_pass_flags)) {
 				shader_flags |= SHADER_COLOR_PASS_FLAG_MOTION_VECTORS;
 			}
 
@@ -348,8 +350,33 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 
 	// Color pass -> attachment 0: Color/Diffuse, attachment 1: Separate Specular, attachment 2: Motion Vectors
 	RD::PipelineColorBlendState::Attachment blend_attachment = blend_mode_to_blend_attachment(BlendMode(blend_mode));
+
+	// The motion vectors in the transparent pass. The layers are drawn back to front over the opaque motion; a
+	// layer whose shader writes MOTION_VECTOR_ALPHA replaces the motion of the pixel where that alpha is at least
+	// 0.5, that is, where it weighs at least as much as everything behind it together. The shader outputs the
+	// decision (0 or 1) in the alpha of the motion vector, and this blend keeps either the new vector or the one
+	// below: a mix of the two would be the motion of nothing. The layers that don't write it don't touch the
+	// attachment.
+	RD::PipelineColorBlendState::Attachment motion_vectors_attachment;
+	if (writes_motion_vectors(p_pipeline_key.color_pass_flags)) {
+		motion_vectors_attachment.enable_blend = true;
+		motion_vectors_attachment.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+		motion_vectors_attachment.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+		motion_vectors_attachment.color_blend_op = RD::BLEND_OP_ADD;
+		motion_vectors_attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+		motion_vectors_attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+		motion_vectors_attachment.alpha_blend_op = RD::BLEND_OP_ADD;
+		motion_vectors_attachment.write_b = false;
+		motion_vectors_attachment.write_a = false;
+	} else {
+		motion_vectors_attachment.write_r = false;
+		motion_vectors_attachment.write_g = false;
+		motion_vectors_attachment.write_b = false;
+		motion_vectors_attachment.write_a = false;
+	}
+
 	RD::PipelineColorBlendState blend_state_color_blend;
-	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), RD::PipelineColorBlendState::Attachment() };
+	blend_state_color_blend.attachments = { blend_attachment, RD::PipelineColorBlendState::Attachment(), motion_vectors_attachment };
 	RD::PipelineColorBlendState blend_state_color_opaque = RD::PipelineColorBlendState::create_disabled(3);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness = RD::PipelineColorBlendState::create_disabled(1);
 	RD::PipelineColorBlendState blend_state_depth_normal_roughness_giprobe = RD::PipelineColorBlendState::create_disabled(2);
@@ -737,6 +764,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.renames["ALPHA_SCISSOR_THRESHOLD"] = "alpha_scissor_threshold";
 		actions.renames["ALPHA_HASH_SCALE"] = "alpha_hash_scale";
+		actions.renames["MOTION_VECTOR_ALPHA"] = "motion_vector_alpha";
 		actions.renames["ALPHA_ANTIALIASING_EDGE"] = "alpha_antialiasing_edge";
 		actions.renames["ALPHA_TEXTURE_COORDINATE"] = "alpha_texture_coordinate";
 
@@ -854,6 +882,7 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 
 		actions.usage_defines["ALPHA_SCISSOR_THRESHOLD"] = "#define ALPHA_SCISSOR_USED\n";
 		actions.usage_defines["ALPHA_HASH_SCALE"] = "#define ALPHA_HASH_USED\n";
+		actions.usage_defines["MOTION_VECTOR_ALPHA"] = "#define MOTION_VECTOR_ALPHA_USED\n";
 		actions.usage_defines["ALPHA_ANTIALIASING_EDGE"] = "#define ALPHA_ANTIALIASING_EDGE_USED\n";
 		actions.usage_defines["ALPHA_TEXTURE_COORDINATE"] = "@ALPHA_ANTIALIASING_EDGE";
 		actions.usage_defines["PREMUL_ALPHA_FACTOR"] = "#define PREMUL_ALPHA_USED\n";

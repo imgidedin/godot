@@ -1242,6 +1242,10 @@ void main() {
 	vec2 alpha_texture_coordinate = vec2(0.0, 0.0);
 #endif // ALPHA_ANTIALIASING_EDGE_USED
 
+#ifdef MOTION_VECTOR_ALPHA_USED
+	float motion_vector_alpha = 1.0; // Written by the material, not read: no motion vectors in this renderer.
+#endif // MOTION_VECTOR_ALPHA_USED
+
 	mat4 inv_view_matrix = transpose(mat4(scene_data.inv_view_matrix[0],
 			scene_data.inv_view_matrix[1],
 			scene_data.inv_view_matrix[2],

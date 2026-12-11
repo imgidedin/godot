@@ -275,6 +275,7 @@ public:
 		bool uses_world_coordinates = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_z_clip_scale = false;
+		bool uses_motion_vector_alpha = false;
 		RSE::CullMode cull_mode = RSE::CULL_MODE_DISABLED;
 
 		bool stencil_enabled = false;
@@ -293,6 +294,17 @@ public:
 			bool no_depth_draw = depth_draw == DEPTH_DRAW_DISABLED;
 			bool no_depth_test = depth_test != DEPTH_TEST_ENABLED;
 			return has_alpha || has_read_screen_alpha || no_depth_draw || no_depth_test;
+		}
+
+		// Whether the color pass draws with the motion vector variant. With the velocity attachment in the pass
+		// (PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS) every opaque surface writes its motion vector; a transparent one
+		// only if its shader writes MOTION_VECTOR_ALPHA (the layer that owns most of the pixel gives the motion,
+		// _create_pipeline), and the others leave the attachment as it is.
+		_FORCE_INLINE_ bool writes_motion_vectors(uint32_t p_color_pass_flags) const {
+			if (!(p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS)) {
+				return false;
+			}
+			return !(p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) || uses_motion_vector_alpha;
 		}
 
 		_FORCE_INLINE_ bool uses_depth_in_alpha_pass() const {

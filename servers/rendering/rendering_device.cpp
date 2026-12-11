@@ -4851,7 +4851,17 @@ RID RenderingDevice::render_pipeline_create(RID p_shader, FramebufferFormatID p_
 				output_mask |= 1 << i;
 			}
 		}
-		ERR_FAIL_COND_V_MSG(shader->fragment_output_mask != output_mask, RID(),
+		// The shader can leave out an attachment of the pass if the pipeline doesn't write to it: the attachment keeps
+		// what it had (the motion vectors under a transparent surface that doesn't give its own). Written, it would
+		// get an undefined value.
+		uint32_t unwritten_mask = 0;
+		for (int i = 0; i < pass.color_attachments.size() && i < p_blend_state.attachments.size(); i++) {
+			const PipelineColorBlendState::Attachment &attachment = p_blend_state.attachments[i];
+			if (!attachment.write_r && !attachment.write_g && !attachment.write_b && !attachment.write_a) {
+				unwritten_mask |= 1 << i;
+			}
+		}
+		ERR_FAIL_COND_V_MSG((shader->fragment_output_mask & ~output_mask) != 0 || (output_mask & ~shader->fragment_output_mask & ~unwritten_mask) != 0, RID(),
 				"Mismatch fragment shader output mask (" + itos(shader->fragment_output_mask) + ") and framebuffer color output mask (" + itos(output_mask) + ") when binding both in render pipeline.");
 	}
 

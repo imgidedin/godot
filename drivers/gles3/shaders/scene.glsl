@@ -2304,6 +2304,10 @@ void main() {
 	vec2 alpha_texture_coordinate = vec2(0.0, 0.0);
 #endif // ALPHA_ANTIALIASING_EDGE_USED
 
+#ifdef MOTION_VECTOR_ALPHA_USED
+	float motion_vector_alpha = 1.0; // Written by the material, not read: no motion vectors in this renderer.
+#endif // MOTION_VECTOR_ALPHA_USED
+
 #ifdef LIGHT_VERTEX_USED
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
