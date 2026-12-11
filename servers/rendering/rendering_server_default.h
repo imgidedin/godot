@@ -456,6 +456,7 @@ public:
 	FUNC2(multimesh_set_physics_interpolation_quality, RID, RSE::MultimeshPhysicsInterpolationQuality)
 	FUNC2(multimesh_instance_reset_physics_interpolation, RID, int)
 	FUNC1(multimesh_instances_reset_physics_interpolation, RID)
+	FUNC1(multimesh_reset_motion_vectors, RID)
 
 	FUNC2(multimesh_set_visible_instances, RID, int)
 	FUNC1RC(int, multimesh_get_visible_instances, RID)

@@ -337,6 +337,10 @@ void RendererMeshStorage::multimesh_instances_reset_physics_interpolation(RID p_
 	}
 }
 
+void RendererMeshStorage::multimesh_reset_motion_vectors(RID p_multimesh) {
+	_multimesh_reset_motion_vectors(p_multimesh);
+}
+
 void RendererMeshStorage::multimesh_set_visible_instances(RID p_multimesh, int p_visible) {
 	return _multimesh_set_visible_instances(p_multimesh, p_visible);
 }

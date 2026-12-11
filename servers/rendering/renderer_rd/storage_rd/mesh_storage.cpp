@@ -1655,10 +1655,20 @@ void MeshStorage::_multimesh_get_motion_vectors_offsets(RID p_multimesh, uint32_
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL(multimesh);
 	r_current_offset = multimesh->motion_vectors_current_offset;
-	if (!_multimesh_uses_motion_vectors(multimesh)) {
+	if (!_multimesh_uses_motion_vectors(multimesh) || multimesh->motion_vectors_reset_frame == RSG::rasterizer->get_frame_number()) {
 		multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
 	}
 	r_prev_offset = multimesh->motion_vectors_previous_offset;
+}
+
+// The data of the next frame drawn doesn't continue the previous frame's (the instances were rearranged, or
+// moved by a cut): its motion vectors take the previous positions as the current ones, as instance_teleport does
+// for an instance. Valid before or after the data of the frame is set. (The frame number goes up at the start of
+// the draw: what the game sets before it is for frame + 1.)
+void MeshStorage::_multimesh_reset_motion_vectors(RID p_multimesh) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL(multimesh);
+	multimesh->motion_vectors_reset_frame = RSG::rasterizer->get_frame_number() + 1;
 }
 
 bool MeshStorage::_multimesh_uses_motion_vectors_offsets(RID p_multimesh) {
