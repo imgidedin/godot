@@ -586,6 +586,9 @@ public:
 	void popup_open(DisplayServerEnums::WindowID p_window);
 	void popup_close(DisplayServerEnums::WindowID p_window);
 
+	// Whether the application has the activation, as the last WM_ACTIVATEAPP said (none yet: it doesn't).
+	bool is_application_focused() const { return app_focused; }
+
 	virtual bool has_feature(DisplayServerEnums::Feature p_feature) const override;
 	virtual String get_name() const override;
 

@@ -2351,6 +2351,17 @@ void OS_Windows::run() {
 
 	main_loop->initialize();
 
+	// The main loop starts out assuming that the application is focused (Input::application_focused), and
+	// Windows only reports changes of the application's activation (WM_ACTIVATEAPP), never to an application
+	// that was not activated. Without the activation now (its window was created without it, or it was lost
+	// before there was a main loop to tell), the main loop is told here: otherwise it would take the joypad
+	// input and the vibration requests meant for the focused application (ignore_joypad_on_unfocused_application)
+	// until it got and lost the activation.
+	DisplayServerWindows *ds_win = Object::cast_to<DisplayServerWindows>(DisplayServer::get_singleton());
+	if (ds_win && !ds_win->is_application_focused()) {
+		main_loop->notification(MainLoop::NOTIFICATION_APPLICATION_FOCUS_OUT);
+	}
+
 	while (true) {
 		GodotProfileFrameMark;
 		GodotProfileZone("OS_Windows::run");
