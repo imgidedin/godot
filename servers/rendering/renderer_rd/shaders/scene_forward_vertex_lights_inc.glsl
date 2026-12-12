@@ -9,10 +9,12 @@ half roughness_to_shininess(half roughness) {
 	return r * r2 * r2 * half(2000.0);
 }
 
-void light_compute_vertex(hvec3 N, hvec3 L, hvec3 V, hvec3 light_color, bool is_directional, half roughness,
+void light_compute_vertex(hvec3 N, hvec3 L, hvec3 V, hvec3 light_color, bool is_directional, half roughness, half source_sin2,
 		inout hvec3 diffuse_light, inout hvec3 specular_light) {
 	half NdotL = min(dot(N, L), half(1.0));
 	half cNdotL = max(NdotL, half(0.0)); // clamped NdotL
+	// a sphere light (source_sin2 > 0) lights past the horizon of its center, as in light_compute
+	half diffuse_NdotL = source_sin2 > half(0.0) ? half(light_sphere_ndl(float(dot(N, L)), float(source_sin2))) : cNdotL;
 
 #if defined(DIFFUSE_LAMBERT_WRAP)
 	// Energy conserving lambert wrap shader.
@@ -20,7 +22,7 @@ void light_compute_vertex(hvec3 N, hvec3 L, hvec3 V, hvec3 light_color, bool is_
 	half diffuse_brdf_NL = max(half(0.0), (cNdotL + roughness) / ((half(1.0) + roughness) * (half(1.0) + roughness))) * half(1.0 / M_PI);
 #else
 	// lambert
-	half diffuse_brdf_NL = cNdotL * half(1.0 / M_PI);
+	half diffuse_brdf_NL = diffuse_NdotL * half(1.0 / M_PI);
 #endif
 
 	diffuse_light += light_color * diffuse_brdf_NL;
@@ -52,10 +54,12 @@ void light_process_omni_vertex(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 norma
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
 	float light_length = length(light_rel_vec);
 	hvec3 light_rel_vec_norm = hvec3(light_rel_vec / light_length);
-	half omni_attenuation = omni_lights.data[idx].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS ? half(get_omni_source_radius_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].size)) : get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
+	bool source_radius_attenuation = omni_lights.data[idx].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS;
+	half omni_attenuation = source_radius_attenuation ? half(get_omni_source_radius_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].size)) : get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
 	hvec3 color = hvec3(omni_lights.data[idx].color * omni_attenuation);
+	half source_sin2 = source_radius_attenuation ? half(get_omni_source_sin2(light_length, omni_lights.data[idx].size)) : half(0.0);
 
-	light_compute_vertex(normal, light_rel_vec_norm, eye_vec, color, false, roughness,
+	light_compute_vertex(normal, light_rel_vec_norm, eye_vec, color, false, roughness, source_sin2,
 			diffuse_light,
 			specular_light);
 }
@@ -78,6 +82,6 @@ void light_process_spot_vertex(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 norma
 
 	hvec3 color = hvec3(spot_lights.data[idx].color * spot_attenuation);
 
-	light_compute_vertex(normal, light_rel_vec_norm, eye_vec, color, false, roughness,
+	light_compute_vertex(normal, light_rel_vec_norm, eye_vec, color, false, roughness, half(0.0),
 			diffuse_light, specular_light);
 }

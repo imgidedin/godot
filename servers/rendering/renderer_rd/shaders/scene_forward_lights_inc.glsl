@@ -98,7 +98,7 @@ hvec3 f0_Clear_Coat_To_Surface(hvec3 f0) {
 	return clamp(f0 * (f0 * (half(0.941892) - half(0.263008) * f0) + half(0.346479)) - half(0.0285998), half(0.0), half(1.0));
 }
 
-void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is_directional, half attenuation, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
+void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, half source_sin2, hvec3 light_color, bool is_directional, half attenuation, hvec3 f0, half roughness, half metallic, half specular_amount, hvec3 albedo, inout half alpha, vec2 screen_uv, hvec3 energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 		hvec3 backlight,
 #endif
@@ -163,6 +163,7 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 	float specular_amount_highp = float(specular_amount);
 	vec3 light_color_highp = vec3(light_color);
 	float attenuation_highp = float(attenuation);
+	float sphere_ndl_highp = light_sphere_ndl(float(dot(N, L)), float(source_sin2));
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
 #ifdef LIGHT_AMBIENT_USED
@@ -228,6 +229,8 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 
 		if (metallic < half(1.0)) {
 			half diffuse_brdf_NL; // BRDF times N.L for calculating diffuse radiance
+			// a sphere light (source_sin2 > 0) lights past the horizon of its center
+			half diffuse_NdotL = source_sin2 > half(0.0) ? half(light_sphere_ndl(float(dot(N, L)), float(source_sin2))) : cNdotL;
 
 #if defined(DIFFUSE_LAMBERT_WRAP)
 			// Energy conserving lambert wrap shader.
@@ -243,11 +246,11 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 				half FD90_minus_1 = half(2.0) * cLdotH * cLdotH * roughness - half(0.5);
 				half FdV = half(1.0) + FD90_minus_1 * SchlickFresnel(cNdotV);
 				half FdL = half(1.0) + FD90_minus_1 * SchlickFresnel(cNdotL);
-				diffuse_brdf_NL = half(1.0 / M_PI) * FdV * FdL * cNdotL;
+				diffuse_brdf_NL = half(1.0 / M_PI) * FdV * FdL * diffuse_NdotL;
 			}
 #else
 			// lambert
-			diffuse_brdf_NL = cNdotL * half(1.0 / M_PI);
+			diffuse_brdf_NL = diffuse_NdotL * half(1.0 / M_PI);
 #endif
 
 			diffuse_light += light_color * diffuse_brdf_NL * attenuation * cc_attenuation;
@@ -501,6 +504,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	bool source_radius_attenuation = omni_lights.data[idx].attenuation_mode == LIGHT_ATTENUATION_SOURCE_RADIUS;
 	half omni_attenuation = source_radius_attenuation ? half(get_omni_source_radius_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].size)) : get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
 
+	// The source sphere's angular size: the diffuse takes the part of the sphere above the horizon (light_sphere_ndl).
+	half source_sin2 = source_radius_attenuation ? half(get_omni_source_sin2(light_length, omni_lights.data[idx].size)) : half(0.0);
+
 	// Compute size. With the source radius attenuation the size is that radius and does not widen the highlight.
 	half size = half(0.0);
 	if (sc_use_light_soft_shadows() && omni_lights.data[idx].size > 0.0 && !source_radius_attenuation) {
@@ -742,7 +748,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	}
 
 	vec3 light_rel_vec_norm = light_rel_vec / light_length;
-	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, omni_attenuation * shadow, f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
+	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, source_sin2, hvec3(color), false, omni_attenuation * shadow, f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -950,7 +956,7 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		}
 	}
 
-	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, spot_attenuation * shadow, f0, roughness, metallic, half(spot_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
+	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, half(0.0), hvec3(color), false, spot_attenuation * shadow, f0, roughness, metallic, half(spot_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
 #endif
@@ -1216,6 +1222,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	float specular_amount_highp = float(area_lights.data[idx].specular_amount);
 	vec3 light_color_highp = vec3(color);
 	float attenuation_highp = float(light_attenuation_ltc);
+	float sphere_ndl_highp = max(dot(normal_highp, light_highp), 0.0); // (no source sphere: LIGHT_AREA_DIFFUSE_MULTIPLIER)
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
 #ifdef LIGHT_AMBIENT_USED

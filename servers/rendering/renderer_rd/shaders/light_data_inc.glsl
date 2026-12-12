@@ -15,6 +15,31 @@ float get_omni_source_radius_attenuation(float distance, float inv_range, float 
 	return falloff * (1.0 - min(distance * inv_range, 1.0));
 }
 
+// The sine squared of the half-angle the source sphere subtends at `distance` (LIGHT_ATTENUATION_SOURCE_RADIUS,
+// the same r^2 / max(d^2, r^2) as its falloff): 0 for a light without a source radius.
+float get_omni_source_sin2(float distance, float source_radius) {
+	float r2 = source_radius * source_radius;
+	return r2 > 0.0 ? r2 / max(distance * distance, r2) : 0.0;
+}
+
+// The N.L of a sphere light: the irradiance of a uniform sphere of angular size `sin2` (get_omni_source_sin2) on a
+// surface at cosine `NdotL` from its center, divided by sin2 (the falloff already has it). It is max(NdotL, 0)
+// while the whole sphere is above the horizon; across it, the exact integral (Snyder 1996, "Area light sources for
+// real-time graphics"; Lagarde and de Rousiers 2014, "Moving Frostbite to PBR", 4.7.2), so a surface beside a large
+// source near it is lit by the part of the sphere it sees. On the sphere (sin2 1) it is (1 + NdotL) / 2.
+float light_sphere_ndl(float NdotL, float sin2) {
+	if (sin2 <= 0.0 || NdotL * NdotL > sin2) {
+		return max(NdotL, 0.0);
+	}
+	float c = clamp(NdotL, -0.9999, 0.9999);
+	float s = sqrt(1.0 - c * c);
+	float x = sqrt(max(1.0 / sin2 - 1.0, 0.0));
+	float y = clamp(-x * c / s, -1.0, 1.0);
+	float z = s * sqrt(1.0 - y * y);
+	float e = ((c * acos(y) - x * z) * sin2 + atan(z, x)) * (1.0 / 3.14159265358979323846);
+	return max(e, 0.0) / sin2;
+}
+
 struct LightData { //this structure needs to be as packed as possible
 	vec3 position;
 	float inv_radius;

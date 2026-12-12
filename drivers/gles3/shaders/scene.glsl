@@ -1603,6 +1603,7 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, bool is_di
 	float area_specular = 1.0;
 	vec3 area_diffuse_tex_color = vec3(1.0);
 	vec3 area_specular_tex_color = vec3(1.0);
+	float sphere_ndl = max(dot(N, L), 0.0); // (this renderer's lights have no source sphere: the plain N.L)
 
 	/* clang-format off */
 
@@ -1869,6 +1870,7 @@ void light_process_area(uint idx, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f
 	vec3 area_diffuse = vec3(ltc_diffuse);
 	vec3 area_specular = ltc_specular * fresnel_color;
 	float attenuation = light_attenuation_ltc;
+	float sphere_ndl = max(dot(normal, light), 0.0); // (no source sphere: LIGHT_AREA_DIFFUSE_MULTIPLIER)
 
 	/* clang-format off */
 

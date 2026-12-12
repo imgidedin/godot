@@ -224,6 +224,11 @@ ShaderTypes::ShaderTypes() {
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["LIGHT_AREA_SPECULAR_MULTIPLIER"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ATTENUATION"] = constt(ShaderLanguage::TYPE_FLOAT);
+	// The N.L of this light for the diffuse, clamped: for an OmniLight3D with ATTENUATION_SOURCE_RADIUS, the part of
+	// its source sphere above the horizon (light_sphere_ndl), so a surface beside a large source near it is lit by
+	// what it sees of the sphere; max(dot(NORMAL, LIGHT), 0) for any other light. ATTENUATION already has the
+	// sphere's falloff: diffuse = LIGHT_COLOR * ATTENUATION * LIGHT_SPHERE_NDL / PI.
+	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["LIGHT_SPHERE_NDL"] = constt(ShaderLanguage::TYPE_FLOAT);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ALBEDO"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["BACKLIGHT"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["METALLIC"] = constt(ShaderLanguage::TYPE_FLOAT);
