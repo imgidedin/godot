@@ -31,7 +31,7 @@ if env["angle"]:
     common_win += ["gl_manager_windows_angle.cpp"]
 
 if env["library_type"] == "executable":
-    common_win += ["godot_windows.cpp"]
+    common_win += ["godot_windows.cpp", "vaga_windows.cpp"]
 else:
     common_win += ["libgodot_windows.cpp"]
 

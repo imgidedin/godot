@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "os_windows.h"
+#include "vaga_windows.h"
 
 #include "core/profiling/profiling.h"
 #include "main/main.h"
@@ -66,6 +67,14 @@ char *wc_to_utf8(const wchar_t *wc) {
 }
 
 int widechar_main(int argc, wchar_t **argv) {
+#ifdef TOOLS_ENABLED
+	// Jornada: a vaga na maquina (vaga_windows.h), antes de tudo: sem ela o processo nao abre nada.
+	const int sem_vaga = vaga_pegar(argc, argv);
+	if (sem_vaga != 0) {
+		return sem_vaga;
+	}
+#endif
+
 	godot_init_profiler();
 
 	// Prevent Windows from replacing the window with a "ghost" when the main
@@ -95,6 +104,9 @@ int widechar_main(int argc, wchar_t **argv) {
 		}
 		delete[] argv_utf8;
 
+#ifdef TOOLS_ENABLED
+		vaga_soltar();
+#endif
 		if (err == ERR_HELP) { // Returned by --help and --version, so success.
 			return EXIT_SUCCESS;
 		}
@@ -114,6 +126,9 @@ int widechar_main(int argc, wchar_t **argv) {
 	delete[] argv_utf8;
 
 	godot_cleanup_profiler();
+#ifdef TOOLS_ENABLED
+	vaga_soltar();
+#endif
 	return os.get_exit_code();
 }
 
