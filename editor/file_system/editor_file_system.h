@@ -277,6 +277,12 @@ class EditorFileSystem : public Node {
 	Error _reimport_group(const String &p_group_file, const Vector<String> &p_files);
 
 	bool _test_for_reimport(const String &p_path, const String &p_expected_import_md5);
+
+	// Jornada: as pastas que este checkout so le, sem importar nem gravar nada nelas (o .import, o .uid):
+	// os prefixos res:// de .godot/importacao_somente_leitura, uma por linha. Uma worktree do Jornada liga
+	// o local/ do checkout principal (o .import de la e de todos) e o importado dele; quem importa o
+	// local/ e so o principal.
+	Vector<String> import_read_only_paths;
 	bool _is_test_for_reimport_needed(const String &p_path, uint64_t p_last_modification_time, uint64_t p_modification_time, uint64_t p_last_import_modification_time, uint64_t p_import_modification_time, const Vector<String> &p_import_dest_paths);
 	bool _can_import_file(const String &p_path);
 	Vector<String> _get_import_dest_paths(const String &p_path);
@@ -400,6 +406,7 @@ public:
 	ResourceUID::ID get_file_uid(const String &p_path) const;
 
 	void reimport_files(const Vector<String> &p_files);
+	bool is_import_read_only(const String &p_path) const;
 	Error reimport_append(const String &p_file, const HashMap<StringName, Variant> &p_custom_options, const String &p_custom_importer, Variant p_generator_parameters);
 
 	void reimport_file_with_custom_parameters(const String &p_file, const String &p_importer, const HashMap<StringName, Variant> &p_custom_params);

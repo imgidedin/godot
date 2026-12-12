@@ -923,7 +923,18 @@ bool EditorFileSystem::_update_scan_actions() {
 					const bool id_known = ResourceUID::get_singleton()->has_id(existing_id);
 					const String old_path = id_known ? ResourceUID::get_singleton()->get_id_path(existing_id) : String();
 
-					if (id_known && old_path != new_file_path && FileAccess::exists(old_path)) {
+					if (is_import_read_only(new_file_path)) {
+						// Jornada: pasta so de leitura; o UID e o que esta gravado (o .import, o cabecalho), sem
+						// regravar. Um UID repetido fica como esta, com o aviso: quem o troca e o checkout principal.
+						if (id_known && old_path != new_file_path && FileAccess::exists(old_path)) {
+							WARN_PRINT(vformat("Duplicate UID detected for Resource at \"%s\" (read-only path, left unchanged).\nOld Resource path: \"%s\".", new_file_path, old_path));
+						} else if (id_known) {
+							ResourceUID::get_singleton()->set_id(existing_id, new_file_path);
+						} else {
+							ResourceUID::get_singleton()->add_id(existing_id, new_file_path);
+						}
+						ia.new_file->uid = existing_id;
+					} else if (id_known && old_path != new_file_path && FileAccess::exists(old_path)) {
 						const ResourceUID::ID new_id = ResourceUID::get_singleton()->create_id_for_path(new_file_path);
 						ResourceUID::get_singleton()->add_id(new_id, new_file_path);
 						ResourceSaver::set_uid(new_file_path, new_id);
@@ -941,7 +952,7 @@ bool EditorFileSystem::_update_scan_actions() {
 
 						ia.new_file->uid = existing_id;
 					}
-				} else if (ResourceLoader::should_create_uid_file(new_file_path)) {
+				} else if (ResourceLoader::should_create_uid_file(new_file_path) && !is_import_read_only(new_file_path)) {
 					Ref<FileAccess> f = FileAccess::open(new_file_path + ".uid", FileAccess::WRITE);
 					if (f.is_valid()) {
 						ia.new_file->uid = ResourceUID::get_singleton()->create_id_for_path(new_file_path);
@@ -990,6 +1001,12 @@ bool EditorFileSystem::_update_scan_actions() {
 				int idx = ia.dir->find_file_index(ia.file);
 				ERR_CONTINUE(idx == -1);
 				String full_path = ia.dir->get_file_path(idx);
+
+				if (is_import_read_only(full_path)) {
+					// Jornada: so le o que o checkout principal importou; os tempos ficam os da cache,
+					// e a fonte mudada continua aparecendo como mudada.
+					break;
+				}
 
 				bool need_reimport = _test_for_reimport(full_path, ia.dir->files[idx]->import_md5);
 				if (need_reimport) {
@@ -1381,7 +1398,7 @@ void EditorFileSystem::_process_file_system(const ScannedDirectory *p_scan_dir, 
 				}
 			}
 
-			if (ResourceLoader::should_create_uid_file(path)) {
+			if (ResourceLoader::should_create_uid_file(path) && !is_import_read_only(path)) {
 				// Create a UID file and new UID, if it's invalid.
 				Ref<FileAccess> f = FileAccess::open(path + ".uid", FileAccess::WRITE);
 				if (f.is_valid()) {
@@ -1632,6 +1649,9 @@ void EditorFileSystem::_scan_fs_changes(EditorFileSystemDirectory *p_dir, ScanPr
 }
 
 void EditorFileSystem::_delete_internal_files(const String &p_file) {
+	if (is_import_read_only(p_file)) {
+		return; // Jornada: pasta so de leitura; o .import, o .uid e o importado sao do checkout principal.
+	}
 	if (FileAccess::exists(p_file + ".import")) {
 		List<String> paths;
 		ResourceFormatImporter::get_singleton()->get_internal_resource_path_list(p_file, &paths);
@@ -2502,7 +2522,7 @@ void EditorFileSystem::update_files(const Vector<String> &p_script_paths) {
 
 				ResourceUID::get_singleton()->update_cache();
 			} else {
-				if (ResourceLoader::should_create_uid_file(file)) {
+				if (ResourceLoader::should_create_uid_file(file) && !is_import_read_only(file)) {
 					Ref<FileAccess> f = FileAccess::open(file + ".uid", FileAccess::WRITE);
 					if (f.is_valid()) {
 						const ResourceUID::ID id = ResourceUID::get_singleton()->create_id_for_path(file);
@@ -2811,6 +2831,10 @@ Error EditorFileSystem::_reimport_group(const String &p_group_file, const Vector
 }
 
 Error EditorFileSystem::_reimport_file(const String &p_file, const HashMap<StringName, Variant> &p_custom_options, const String &p_custom_importer, Variant *p_generator_parameters, bool p_update_file_system) {
+	if (is_import_read_only(p_file)) {
+		return OK; // Jornada: pasta so de leitura; nem o .import nem o importado mudam.
+	}
+
 	print_verbose(vformat("EditorFileSystem: Importing file: %s", p_file));
 	uint64_t start_time = OS::get_singleton()->get_ticks_msec();
 
@@ -3255,6 +3279,15 @@ void EditorFileSystem::_reimport_thread(uint32_t p_index, ImportThreadData *p_im
 	p_import_data->imported_sem->post();
 }
 
+bool EditorFileSystem::is_import_read_only(const String &p_path) const {
+	for (const String &prefix : import_read_only_paths) {
+		if (p_path.begins_with(prefix)) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
 	ERR_FAIL_COND_MSG(importing, "Attempted to call reimport_files() recursively, this is not allowed.");
 	importing = true;
@@ -3285,6 +3318,9 @@ void EditorFileSystem::reimport_files(const Vector<String> &p_files) {
 		ResourceUID::ID uid = ResourceUID::get_singleton()->text_to_id(file);
 		if (uid != ResourceUID::INVALID_ID && ResourceUID::get_singleton()->has_id(uid)) {
 			file = ResourceUID::get_singleton()->get_id_path(uid);
+		}
+		if (is_import_read_only(file)) {
+			continue; // Jornada: pasta so de leitura (nem como dependencia de outra fonte).
 		}
 
 		String group_file = ResourceFormatImporter::get_singleton()->get_import_group_file(file);
@@ -3804,6 +3840,20 @@ EditorFileSystem::EditorFileSystem() {
 	ResourceLoader::import = _resource_import;
 	reimport_on_missing_imported_files = GLOBAL_GET("editor/import/reimport_missing_imported_files");
 	singleton = this;
+
+	{
+		// Jornada: as pastas so de leitura deste checkout (is_import_read_only).
+		Ref<FileAccess> f = FileAccess::open(ProjectSettings::get_singleton()->get_project_data_path().path_join("importacao_somente_leitura"), FileAccess::READ);
+		while (f.is_valid() && !f->eof_reached()) {
+			const String line = f->get_line().strip_edges();
+			if (!line.is_empty() && !line.begins_with("#")) {
+				import_read_only_paths.push_back(line);
+			}
+		}
+		if (!import_read_only_paths.is_empty()) {
+			print_line(vformat("Importacao somente leitura em: %s", String(", ").join(import_read_only_paths)));
+		}
+	}
 	filesystem = memnew(EditorFileSystemDirectory); //like, empty
 	filesystem->parent = nullptr;
 

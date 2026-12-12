@@ -94,6 +94,9 @@ void ResourceImporterTexture::update_imports() {
 	}
 
 	for (const KeyValue<StringName, MakeInfo> &E : make_flags) {
+		if (EditorFileSystem::get_singleton()->is_import_read_only(E.key)) {
+			continue; // Jornada: pasta so de leitura; o .import dela nao muda aqui.
+		}
 		Ref<ConfigFile> cf;
 		cf.instantiate();
 		String src_path = String(E.key) + ".import";
