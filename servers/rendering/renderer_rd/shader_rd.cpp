@@ -258,6 +258,8 @@ void ShaderRD::_initialize_version(Version *p_version) {
 	p_version->variants.resize_initialized(variant_defines.size());
 	p_version->variant_data.resize(variant_defines.size());
 	p_version->group_compilation_tasks.resize_initialized(group_enabled.size());
+	p_version->group_started.clear();
+	p_version->group_started.resize_initialized(group_enabled.size());
 }
 
 void ShaderRD::_clear_version(Version *p_version) {
@@ -719,6 +721,7 @@ void ShaderRD::_compile_version_start(Version *p_version, int p_group) {
 	}
 
 	p_version->dirty = false;
+	p_version->group_started[p_group] = true;
 
 #if ENABLE_SHADER_CACHE
 	if (shader_cache_user_dir_valid || shader_cache_res_dir_valid) {
@@ -938,11 +941,16 @@ void ShaderRD::enable_group(int p_group) {
 
 	group_enabled.write[p_group] = true;
 
-	// Compile all versions again to include the new group.
+	// Compile the new group in the versions that were initialized without it. Another thread may initialize a
+	// version (version_get_shader() from a pipeline compilation) between the flag above and its turn here: it
+	// already started every enabled group, this one included. A version still to be initialized, or dirty,
+	// starts all enabled groups when it is; one whose compilation failed has no variants to fill.
 	for (const RID &version_rid : version_owner.get_owned_list()) {
 		Version *version = version_owner.get_or_null(version_rid);
 		version->mutex->lock();
-		_compile_version_start(version, p_group);
+		if (!version->initialize_needed && !version->dirty && !version->variants.is_empty() && !version->group_started[p_group]) {
+			_compile_version_start(version, p_group);
+		}
 		version->mutex->unlock();
 	}
 }

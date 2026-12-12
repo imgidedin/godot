@@ -82,6 +82,11 @@ private:
 		HashMap<StringName, CharString> code_sections;
 		Vector<CharString> custom_defines;
 		Vector<WorkerThreadPool::GroupID> group_compilation_tasks;
+		// Groups whose variants were started (compiled or loaded from the cache) since the version was last
+		// initialized. A group is filled only once: filling its shaders again over the ones already made
+		// loses the driver shaders and doubles the set formats of the RD shader (RD::shader_create_from_bytecode
+		// into a placeholder appends them).
+		LocalVector<bool> group_started;
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
