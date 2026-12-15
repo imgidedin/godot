@@ -473,6 +473,7 @@ private:
 	/* PIPELINE HINTS */
 
 	bool shadow_cubemaps_used = false;
+	bool directional_shadow_kept_used = false; // a directional light keeps splits (light_directional_set_split_cache)
 	bool shadow_dual_paraboloid_used = false;
 
 public:
@@ -1190,6 +1191,10 @@ public:
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
 	void update_directional_shadow_kept();
+	static uint32_t get_directional_shadow_depth_usage_bits();
+	static uint32_t get_directional_shadow_kept_usage_bits();
+	bool get_directional_shadow_use_16_bits() const;
+	bool get_directional_shadow_kept_used() const;
 	// One split's place in the directional atlas (and in the kept one), from the light's place in it.
 	Rect2i light_instance_get_directional_split_rect(RID p_light_instance, int p_pass);
 	// A kept split's still image into the directional atlas (the same place in both).

@@ -109,6 +109,7 @@ public:
 	virtual void update_memory_info() override;
 
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) override;
+	virtual uint32_t get_pipeline_compilations_pending() const override;
 
 	virtual String get_video_adapter_name() const override;
 	virtual String get_video_adapter_vendor() const override;

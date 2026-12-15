@@ -364,6 +364,9 @@ void LightStorage::light_directional_set_split_cache(RID p_light, int p_from_spl
 
 	light->split_cache_from = MAX(p_from_split, 0);
 	light->split_cache_margin = MAX(p_margin, 0.0f);
+	if (light->split_cache_from > 0) {
+		directional_shadow_kept_used = true; // (the pipelines are compiled ahead for the kept atlas from now on)
+	}
 
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
@@ -2812,15 +2815,32 @@ uint32_t LightStorage::get_shadow_atlas_depth_usage_bits() {
 
 /* DIRECTIONAL SHADOW */
 
+uint32_t LightStorage::get_directional_shadow_depth_usage_bits() {
+	// Copied into from the kept atlas (the kept splits' still images, update_directional_shadow_kept): with
+	// that usage its framebuffer format is not the positional atlas' one, and the pipelines are compiled
+	// ahead for both (RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples).
+	return get_shadow_atlas_depth_usage_bits() | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+}
+
+uint32_t LightStorage::get_directional_shadow_kept_usage_bits() {
+	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+}
+
+bool LightStorage::get_directional_shadow_use_16_bits() const {
+	return directional_shadow.use_16_bits;
+}
+
+bool LightStorage::get_directional_shadow_kept_used() const {
+	return directional_shadow_kept_used;
+}
+
 void LightStorage::update_directional_shadow_atlas() {
 	if (directional_shadow.depth.is_null() && directional_shadow.size > 0) {
 		RD::TextureFormat tf;
 		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
 		tf.width = directional_shadow.size;
 		tf.height = directional_shadow.size;
-		tf.usage_bits = get_shadow_atlas_depth_usage_bits();
-
-		tf.usage_bits |= RD::TEXTURE_USAGE_CAN_COPY_TO_BIT; // (the kept splits' still images, update_directional_shadow_kept)
+		tf.usage_bits = get_directional_shadow_depth_usage_bits();
 
 		directional_shadow.depth = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		Vector<RID> fb_tex;
@@ -2835,7 +2855,7 @@ void LightStorage::update_directional_shadow_kept() {
 		tf.format = get_shadow_atlas_depth_format(directional_shadow.use_16_bits);
 		tf.width = directional_shadow.size;
 		tf.height = directional_shadow.size;
-		tf.usage_bits = RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+		tf.usage_bits = get_directional_shadow_kept_usage_bits();
 
 		directional_shadow.kept = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(directional_shadow.kept, "Directional Shadow Kept Splits");

@@ -188,6 +188,7 @@ public:
 	virtual void update_memory_info() = 0;
 
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) = 0;
+	virtual uint32_t get_pipeline_compilations_pending() const { return 0; } // (the renderers that compile pipelines in the background say how many)
 	virtual String get_video_adapter_name() const = 0;
 	virtual String get_video_adapter_vendor() const = 0;
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const = 0;

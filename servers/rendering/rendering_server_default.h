@@ -1178,6 +1178,8 @@ public:
 #endif
 
 	virtual uint64_t get_rendering_info(RSE::RenderingInfo p_info) override;
+	// (any thread: a counter, not a command)
+	virtual uint32_t get_pipeline_compilations_pending() const override { return RSG::utilities->get_pipeline_compilations_pending(); }
 	virtual RenderingDeviceEnums::DeviceType get_video_adapter_type() const override;
 
 	virtual void set_frame_profiling_enabled(bool p_enable) override;

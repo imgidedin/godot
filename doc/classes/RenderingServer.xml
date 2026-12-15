@@ -1660,6 +1660,12 @@
 				Returns the time taken to setup rendering on the CPU in milliseconds. This value is shared across all viewports and does [i]not[/i] require [method viewport_set_measure_render_time] to be enabled on a viewport to be queried. See also [method viewport_get_measured_render_time_cpu].
 			</description>
 		</method>
+		<method name="get_pipeline_compilations_pending" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns how many pipeline compilations are queued in the background and not finished yet (the ones started ahead of drawing, for each surface that enters the scene). A loading screen can wait for it to reach [code]0[/code], so the first frames drawn don't wait for them. Can be called from any thread. Always [code]0[/code] in the Compatibility renderer.
+			</description>
+		</method>
 		<method name="get_rendering_device" qualifiers="const">
 			<return type="RenderingDevice" />
 			<description>

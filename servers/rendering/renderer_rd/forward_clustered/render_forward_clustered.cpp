@@ -4391,30 +4391,49 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
 
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_project() {
 	const int msaa_3d_mode = GLOBAL_GET_CACHED(int, "rendering/anti_aliasing/quality/msaa_3d");
-	const bool directional_shadow_16_bits = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/16_bits");
+	// The positional atlas only: the directional one has framebuffer formats of its own (use_16_bit_directional_shadow).
 	const bool positional_shadow_16_bits = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/positional_shadow/atlas_16_bits");
-	global_pipeline_data_required.use_16_bit_shadows = directional_shadow_16_bits || positional_shadow_16_bits;
-	global_pipeline_data_required.use_32_bit_shadows = !directional_shadow_16_bits || !positional_shadow_16_bits;
-	// Compile ahead of time for the MSAA the windows are drawn with, not the project's: the project
-	// setting is only the root viewport's initial value, and with the game setting another one at
-	// runtime (a graphics option) the window drew into another framebuffer format, none of the surface
-	// compilations matched, and every new combination compiled at draw time. SubViewports with their
-	// own MSAA (a portrait, an offscreen render) are left out, as they were: compiling everything for
-	// each would multiply the background work and redo all of it whenever one comes and goes. With no
-	// window drawing 3D (none active yet, or its 3D disabled for a while, the game drawing the world in
-	// a SubViewport copying the window's settings) the last mask is kept, and the project's is used
-	// only before any.
-	uint32_t msaa_3d_mask = RSG::viewport != nullptr ? RSG::viewport->get_screen_msaa_3d_mask() : 0;
-	if (msaa_3d_mask == 0) {
-		msaa_3d_mask = global_pipeline_data_required.msaa_3d_mask != 0 ? uint32_t(global_pipeline_data_required.msaa_3d_mask) : 1u << uint32_t(msaa_3d_mode);
+	global_pipeline_data_required.use_16_bit_shadows = positional_shadow_16_bits;
+	global_pipeline_data_required.use_32_bit_shadows = !positional_shadow_16_bits;
+	// Compile ahead of time for the MSAA every 3D viewport is drawn with, not the project's: the project
+	// setting is only the root viewport's initial value, and a viewport with another one (the window
+	// with a graphics option, a SubViewport with its own: a portrait, a map drawn from above) drew into
+	// another framebuffer format, none of the surface compilations matched, and every new combination
+	// compiled at draw time. The modes only add up: a viewport that comes and goes (a thumbnail, the
+	// portraits of each battle) would otherwise change the key each time, and each change walks every
+	// surface again; a mode no viewport uses any more (an option changed back) keeps compiling in the
+	// background until the game closes. Before any viewport with 3D, the project's.
+	uint32_t windows = 0;
+	const uint32_t in_use = RSG::viewport != nullptr ? RSG::viewport->get_msaa_3d_modes_in_use(&windows) : 0;
+	if (in_use != 0 && !msaa_3d_mask_from_viewports) {
+		msaa_3d_mask_from_viewports = true;
+		global_pipeline_data_required.msaa_3d_mask = 0;
 	}
-	global_pipeline_data_required.msaa_3d_mask = msaa_3d_mask;
+	const uint32_t before = global_pipeline_data_required.msaa_3d_mask;
+	if (msaa_3d_mask_from_viewports) {
+		global_pipeline_data_required.msaa_3d_mask = before | in_use;
+	} else {
+		global_pipeline_data_required.msaa_3d_mask = 1u << uint32_t(msaa_3d_mode);
+	}
+	// The high priority goes to the modes of the windows that drew 3D (see _mesh_compile_pipelines_for_surface).
+	// They only add up, as the mask: a window without 3D for a moment (a menu, a loading screen) would
+	// otherwise change the key and walk every surface again. Before any window with 3D (the project's mode,
+	// or only secondary views), every mode: there's nothing to put ahead of.
+	msaa_3d_window_modes |= windows;
+	const uint32_t high_before = global_pipeline_data_required.msaa_3d_high_priority_mask;
+	const uint32_t high = msaa_3d_window_modes & global_pipeline_data_required.msaa_3d_mask;
+	global_pipeline_data_required.msaa_3d_high_priority_mask = high != 0 ? high : global_pipeline_data_required.msaa_3d_mask;
+	if ((global_pipeline_data_required.msaa_3d_mask != before || global_pipeline_data_required.msaa_3d_high_priority_mask != high_before) && _draw_pipelines_report_enabled()) {
+		print_line(vformat("pipelines: MSAA previsto %x, prioridade alta %x (bit = RSE::ViewportMSAA; em uso agora %x, nas janelas %x)", int(global_pipeline_data_required.msaa_3d_mask), int(global_pipeline_data_required.msaa_3d_high_priority_mask), int(in_use), int(windows)));
+	}
 }
 
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_light_storage() {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	global_pipeline_data_required.use_shadow_cubemaps = light_storage->get_shadow_cubemaps_used();
 	global_pipeline_data_required.use_shadow_dual_paraboloid = light_storage->get_shadow_dual_paraboloid_used();
+	global_pipeline_data_required.use_16_bit_directional_shadow = light_storage->get_directional_shadow_use_16_bits();
+	global_pipeline_data_required.use_directional_shadow_kept = light_storage->get_directional_shadow_kept_used();
 }
 
 void RenderForwardClustered::_geometry_instance_add_surface_with_material(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh) {
@@ -4903,6 +4922,18 @@ static RD::FramebufferFormatID _get_shadow_atlas_framebuffer_format_for_pipeline
 	return RD::get_singleton()->framebuffer_format_create(Vector<RD::AttachmentFormat>(attachments));
 }
 
+static RD::FramebufferFormatID _get_directional_shadow_framebuffer_format_for_pipeline(bool p_use_16_bits, bool p_kept) {
+	thread_local LocalVector<RD::AttachmentFormat> attachments;
+	attachments.clear();
+
+	RD::AttachmentFormat attachment;
+	attachment.format = RendererRD::LightStorage::get_shadow_atlas_depth_format(p_use_16_bits);
+	attachment.usage_flags = p_kept ? RendererRD::LightStorage::get_directional_shadow_kept_usage_bits() : RendererRD::LightStorage::get_directional_shadow_depth_usage_bits();
+	attachments.push_back(attachment);
+
+	return RD::get_singleton()->framebuffer_format_create(Vector<RD::AttachmentFormat>(attachments));
+}
+
 static RD::FramebufferFormatID _get_reflection_probe_depth_framebuffer_format_for_pipeline() {
 	thread_local LocalVector<RD::AttachmentFormat> attachments;
 	attachments.clear();
@@ -4918,7 +4949,7 @@ static RD::FramebufferFormatID _get_reflection_probe_depth_framebuffer_format_fo
 // Diagnostic (--shadernomes): while set, _mesh_compile_pipeline_for_surface only lists the keys, without compiling.
 static thread_local bool pipelines_dry_run = false;
 
-void RenderForwardClustered::_mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
+void RenderForwardClustered::_mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, bool p_high_priority, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t input_mask = p_shader->get_vertex_input_mask(r_pipeline_key.version, r_pipeline_key.color_pass_flags, p_ubershader);
 	bool pipeline_motion_vectors = p_shader->writes_motion_vectors(r_pipeline_key.color_pass_flags);
@@ -4927,7 +4958,7 @@ void RenderForwardClustered::_mesh_compile_pipeline_for_surface(SceneShaderForwa
 	r_pipeline_key.ubershader = p_ubershader;
 
 	if (!pipelines_dry_run) {
-		p_shader->pipeline_hash_map.compile_pipeline(r_pipeline_key, r_pipeline_key.hash(), p_source, p_ubershader);
+		p_shader->pipeline_hash_map.compile_pipeline(r_pipeline_key, r_pipeline_key.hash(), p_source, p_ubershader && p_high_priority);
 	}
 
 	if (r_pipeline_pairs != nullptr) {
@@ -4937,15 +4968,22 @@ void RenderForwardClustered::_mesh_compile_pipeline_for_surface(SceneShaderForwa
 
 void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
 	// Once per MSAA mode in use. The passes that don't depend on it are repeated, but a pipeline already
-	// requested is skipped by its hash.
-	for (uint32_t msaa = 0; msaa < RSE::VIEWPORT_MSAA_MAX; msaa++) {
-		if (p_global.msaa_3d_mask & (1u << msaa)) {
-			_mesh_compile_pipelines_for_surface_samples(p_surface, p_global, RenderSceneBuffersRD::msaa_to_samples(RSE::ViewportMSAA(msaa)), p_source, r_pipeline_pairs);
+	// requested is skipped by its hash. The window's modes first, with high priority: a frame waits for
+	// the ubershader of each surface it draws, and the window's must not queue behind the secondary
+	// views' (portraits, the rain's map), which go with normal priority. The passes shared by every mode
+	// (the shadows) are requested in the first round, so they go with the window's.
+	for (uint32_t round = 0; round < 2; round++) {
+		const bool high_priority = round == 0;
+		for (uint32_t msaa = 0; msaa < RSE::VIEWPORT_MSAA_MAX; msaa++) {
+			const uint32_t bit = 1u << msaa;
+			if ((p_global.msaa_3d_mask & bit) && bool(p_global.msaa_3d_high_priority_mask & bit) == high_priority) {
+				_mesh_compile_pipelines_for_surface_samples(p_surface, p_global, RenderSceneBuffersRD::msaa_to_samples(RSE::ViewportMSAA(msaa)), p_source, high_priority, r_pipeline_pairs);
+			}
 		}
 	}
 }
 
-void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RD::TextureSamples p_samples, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
+void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RD::TextureSamples p_samples, RSE::PipelineSource p_source, bool p_high_priority, Vector<ShaderPipelinePair> *r_pipeline_pairs) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	bool octmap_use_storage = !copy_effects->get_raster_effects().has_flag(RendererRD::CopyEffects::RASTER_EFFECT_OCTMAP);
 
@@ -4984,13 +5022,13 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const S
 				} else if (p_global.use_reflection_probes) {
 					// Reflection probe can't be rendered in multiview.
 					pipeline_key.framebuffer_format_id = _get_reflection_probe_color_framebuffer_format_for_pipeline(octmap_use_storage);
-					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 				}
 
 				// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
 				uint32_t view_count = multiview ? 2 : 1;
 				pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, p_samples, false, false, view_count);
-				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+				_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 
 				// Generate all the possible variants used during the advanced color passes.
 				const uint32_t separate_specular_iterations = p_global.use_separate_specular ? 2 : 1;
@@ -5014,7 +5052,7 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const S
 						}
 
 						pipeline_key.framebuffer_format_id = _get_color_framebuffer_format_for_pipeline(buffers_color_format, buffers_can_be_storage, p_samples, separate_specular, motion_vectors, view_count);
-						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 					}
 				}
 			}
@@ -5032,42 +5070,42 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const S
 		// A lot of different effects rely on normal and roughness being written to during the depth pass.
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS;
 		pipeline_key.framebuffer_format_id = _get_depth_framebuffer_format_for_pipeline(buffers_can_be_storage, p_samples, true, false);
-		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	if (p_global.use_voxelgi) {
 		// Depth pass with VoxelGI support.
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS_AND_VOXEL_GI;
 		pipeline_key.framebuffer_format_id = _get_depth_framebuffer_format_for_pipeline(buffers_can_be_storage, p_samples, true, true);
-		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	if (p_global.use_sdfgi) {
 		// Depth pass with SDFGI support.
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_WITH_SDF;
 		pipeline_key.framebuffer_format_id = _get_depth_framebuffer_format_for_pipeline(buffers_can_be_storage, p_samples, false, false);
-		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 
 		// Depth pass with SDFGI support for an empty framebuffer.
 		pipeline_key.framebuffer_format_id = RD::get_singleton()->framebuffer_format_create_empty();
-		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	// The dedicated depth passes use a different version of the surface and the shader.
 	pipeline_key.primitive_type = mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface_shadow);
 	pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 	pipeline_key.framebuffer_format_id = _get_depth_framebuffer_format_for_pipeline(buffers_can_be_storage, p_samples, false, false);
-	_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+	_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 
 	if (p_global.use_shadow_dual_paraboloid) {
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_DP;
-		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	if (p_global.use_shadow_cubemaps) {
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 		pipeline_key.framebuffer_format_id = _get_shadow_cubemap_framebuffer_format_for_pipeline();
-		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	// Atlas shadowmaps (omni lights) can be in both 16-bit and 32-bit versions.
@@ -5076,19 +5114,29 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface_samples(const S
 	for (uint32_t use_16_bits = use_16_bits_start; use_16_bits < use_16_bits_iterations; use_16_bits++) {
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 		pipeline_key.framebuffer_format_id = _get_shadow_atlas_framebuffer_format_for_pipeline(use_16_bits);
-		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 
 		if (p_global.use_shadow_dual_paraboloid) {
 			pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS_DP;
-			_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+			_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 		}
+	}
+
+	// The directional atlas and the kept splits' one (LightStorage::update_directional_shadow_atlas/kept)
+	// are made with other usages than the positional atlas: framebuffer formats of their own.
+	pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
+	pipeline_key.framebuffer_format_id = _get_directional_shadow_framebuffer_format_for_pipeline(p_global.use_16_bit_directional_shadow, false);
+	_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
+	if (p_global.use_directional_shadow_kept) {
+		pipeline_key.framebuffer_format_id = _get_directional_shadow_framebuffer_format_for_pipeline(p_global.use_16_bit_directional_shadow, true);
+		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 
 	if (p_global.use_reflection_probes) {
 		// Depth pass for reflection probes. Normally this will be redundant as the format is the exact same as the shadow cubemap.
 		pipeline_key.version = SceneShaderForwardClustered::PIPELINE_VERSION_DEPTH_PASS;
 		pipeline_key.framebuffer_format_id = _get_reflection_probe_depth_framebuffer_format_for_pipeline();
-		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+		_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, true, p_surface.instanced, p_source, p_high_priority, pipeline_key, r_pipeline_pairs);
 	}
 }
 

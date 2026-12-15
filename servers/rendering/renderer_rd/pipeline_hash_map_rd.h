@@ -32,6 +32,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rb_map.h"
@@ -42,6 +43,12 @@
 #include "servers/rendering/rendering_server_enums.h"
 
 #define PRINT_PIPELINE_COMPILATION_KEYS 0
+
+// The background pipeline compilations queued and not finished yet, of every map
+// (RenderingServer::get_pipeline_compilations_pending): a loading screen waits for them.
+struct PipelineCompilationsPending {
+	inline static SafeNumeric<uint32_t> count;
+};
 
 template <typename Key, typename CreationClass, typename CreationFunction>
 class PipelineHashMapRD {
@@ -82,6 +89,12 @@ private:
 		}
 
 		return !hashes_added.is_empty();
+	}
+
+	// The background task: the creation function, then one less pending, on every path out of it.
+	void _compile_task(Key p_key) {
+		(creation_object->*creation_function)(p_key);
+		PipelineCompilationsPending::count.decrement();
 	}
 
 	void _wait_for_all_pipelines() {
@@ -148,7 +161,8 @@ public:
 #endif
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		PipelineCompilationsPending::count.increment();
+		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_task, p_key, p_high_priority, "PipelineCompilation");
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 

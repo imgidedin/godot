@@ -1457,12 +1457,20 @@ void RendererViewport::viewport_set_msaa_2d(RID p_viewport, RSE::ViewportMSAA p_
 	RSG::texture_storage->render_target_set_msaa(viewport->render_target, p_msaa);
 }
 
-uint32_t RendererViewport::get_screen_msaa_3d_mask() const {
+uint32_t RendererViewport::get_msaa_3d_modes_in_use(uint32_t *r_window_modes) const {
 	uint32_t mask = 0;
+	uint32_t windows = 0;
 	for (const Viewport *viewport : active_viewports) {
-		if (!viewport->disable_3d && viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID) {
+		// (one that draws 3D: a camera in a scenario; without them it never draws a surface)
+		if (!viewport->disable_3d && viewport->camera.is_valid() && viewport->scenario.is_valid()) {
 			mask |= 1u << uint32_t(viewport->msaa_3d);
+			if (viewport->viewport_to_screen != DisplayServerEnums::INVALID_WINDOW_ID) {
+				windows |= 1u << uint32_t(viewport->msaa_3d);
+			}
 		}
+	}
+	if (r_window_modes != nullptr) {
+		*r_window_modes = windows;
 	}
 	return mask;
 }

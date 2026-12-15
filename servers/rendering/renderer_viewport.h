@@ -219,9 +219,10 @@ private:
 	void _resize_occlusion_culling_buffer(const Size2i &p_size);
 
 public:
-	// The 3D MSAA modes of the active viewports drawn to a window (bit = RSE::ViewportMSAA). The scene
-	// renderer compiles each surface's pipelines ahead of time for these.
-	uint32_t get_screen_msaa_3d_mask() const;
+	// The 3D MSAA modes of the active viewports that draw 3D (a camera in a scenario; bit = RSE::ViewportMSAA),
+	// and in r_window_modes those of the ones attached to a window. The scene renderer compiles each surface's
+	// pipelines ahead of time for all of them, the windows' first and with high priority.
+	uint32_t get_msaa_3d_modes_in_use(uint32_t *r_window_modes = nullptr) const;
 
 	RID viewport_allocate();
 	void viewport_initialize(RID p_rid);
