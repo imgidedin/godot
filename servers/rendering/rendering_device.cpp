@@ -8112,6 +8112,7 @@ void RenderingDevice::_begin_frame(bool p_presented) {
 	// Begin recording on the frame's command buffers.
 	GodotProfileZoneGrouped(_profile_zone, "driver->begin_segment");
 	driver->begin_segment(frame, frames_drawn++);
+	driver->breadcrumb_get_next_id(frames[frame].first_breadcrumb);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
 	driver->command_buffer_begin(frames[frame].command_buffer);
 
@@ -8243,6 +8244,10 @@ void RenderingDevice::_execute_frame(bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
+	driver->breadcrumb_get_next_id(frames[frame].end_breadcrumb);
+	frames[frame].submit_transfer_wait_count = frames[frame].semaphores_to_wait_on.size();
+	frames[frame].submit_ticks_usec = OS::get_singleton()->get_ticks_usec();
+
 	execute_chained_cmds(present_swap_chain, frames[frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
@@ -8258,11 +8263,70 @@ void RenderingDevice::_execute_frame(bool p_present) {
 	}
 }
 
+// The GPU hasn't finished a frame for too long, and the wait for it has no end: if it never does, this is all
+// there will be to tell why. A hang inside the frame's commands ends in a device lost (TDR) after a few seconds;
+// without one, the frame most likely waits for a semaphore nobody signals, and this says which kind is left.
+void RenderingDevice::_report_stalled_frame(uint32_t p_frame) {
+	const Frame &f = frames[p_frame];
+	const double elapsed = (OS::get_singleton()->get_ticks_usec() - f.submit_ticks_usec) / 1000000.0;
+	String report = vformat("The GPU has not finished frame %d (slot %d of %d), submitted %.1f s ago.", f.index, p_frame, frames.size(), elapsed);
+
+	uint32_t last = 0;
+	if (f.first_breadcrumb == f.end_breadcrumb) {
+		report += "\n  Commands: it left no breadcrumbs.";
+	} else if (driver->breadcrumb_get_last_executed_id(last)) {
+		const uint32_t count = f.end_breadcrumb - f.first_breadcrumb;
+		const int32_t done = int32_t(last - f.first_breadcrumb) + 1; // IDs wrap around.
+		String where;
+		if (done <= 0) {
+			where = "the GPU has not started it: it waits for a semaphore, or for what was submitted before it";
+		} else if (uint32_t(done) < count) {
+			where = "the GPU stopped inside it";
+		} else {
+			where = "the GPU went past all of them";
+		}
+		report += vformat("\n  Commands: breadcrumbs %d to %d, last one written by the GPU %d: %s.", f.first_breadcrumb, f.end_breadcrumb - 1, last, where);
+	}
+
+	report += vformat("\n  It waits for %d swap chain image(s) and %d transfer submission(s).", driver->fence_get_image_wait_count(f.fence), f.submit_transfer_wait_count);
+
+	for (uint32_t i = 0; i < frames.size(); i++) {
+		if (i != p_frame && frames[i].fence_signaled) {
+			report += vformat("\n  Frame %d (slot %d), also submitted: %s.", frames[i].index, i, driver->fence_wait_for(frames[i].fence, 0) ? "finished" : "not finished");
+		}
+	}
+
+	// Never block here: whoever holds these may be waiting for the GPU too.
+	if (transfer_worker_pool_mutex.try_lock()) {
+		for (uint32_t i = 0; i < transfer_worker_pool_size; i++) {
+			TransferWorker *worker = transfer_worker_pool[i];
+			if (!worker->thread_mutex.try_lock()) {
+				report += vformat("\n  Transfer worker %d: in use by another thread.", i);
+				continue;
+			}
+			if (worker->submitted) {
+				report += vformat("\n  Transfer worker %d: submitted, %s.", i, driver->fence_wait_for(worker->command_fence, 0) ? "finished" : "not finished");
+			}
+			worker->thread_mutex.unlock();
+		}
+		transfer_worker_pool_mutex.unlock();
+	} else {
+		report += "\n  Transfer workers: the pool is in use by another thread.";
+	}
+
+	WARN_PRINT(report);
+}
+
 void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
 	thread_local PackedByteArray packed_byte_array;
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
+		// Long before whoever watches the game gives up on it, and far longer than any frame takes.
+		constexpr uint64_t STALL_REPORT_USEC = 5000000;
+		if (unlikely(!driver->fence_wait_for(frames[p_frame].fence, STALL_REPORT_USEC))) {
+			_report_stalled_frame(p_frame);
+		}
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
 

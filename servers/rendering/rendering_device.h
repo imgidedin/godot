@@ -1826,6 +1826,12 @@ private:
 		RDD::FenceID fence;
 		bool fence_signaled = false;
 
+		// What was submitted, for _report_stalled_frame().
+		uint64_t submit_ticks_usec = 0;
+		uint32_t submit_transfer_wait_count = 0;
+		uint32_t first_breadcrumb = 0;
+		uint32_t end_breadcrumb = 0; // One past the last.
+
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;
 
@@ -1890,6 +1896,7 @@ public:
 	void _end_frame();
 	void _execute_frame(bool p_present);
 	void _stall_for_frame(uint32_t p_frame);
+	void _report_stalled_frame(uint32_t p_frame);
 	void _stall_for_previous_frames();
 	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
 

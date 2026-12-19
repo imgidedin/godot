@@ -3199,6 +3199,23 @@ Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
 	return OK;
 }
 
+bool RenderingDeviceDriverVulkan::fence_wait_for(FenceID p_fence, uint64_t p_timeout_usec) {
+	const Fence *fence = (const Fence *)(p_fence.id);
+	// Anything but a timeout (the device was lost, for instance) is for fence_wait() to deal with.
+	return vkWaitForFences(vk_device, 1, &fence->vk_fence, VK_TRUE, p_timeout_usec * 1000) != VK_TIMEOUT;
+}
+
+uint32_t RenderingDeviceDriverVulkan::fence_get_image_wait_count(FenceID p_fence) {
+	const Fence *fence = (const Fence *)(p_fence.id);
+	uint32_t count = 0;
+	if (fence->queue_signaled_from != nullptr) {
+		for (const Pair<Fence *, uint32_t> &pair : fence->queue_signaled_from->image_semaphores_for_fences) {
+			count += pair.first == fence ? 1 : 0;
+		}
+	}
+	return count;
+}
+
 void RenderingDeviceDriverVulkan::fence_free(FenceID p_fence) {
 	Fence *fence = (Fence *)(p_fence.id);
 	vkDestroyFence(vk_device, fence->vk_fence, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_FENCE));
@@ -7323,6 +7340,54 @@ void RenderingDeviceDriverVulkan::command_insert_breadcrumb(CommandBufferID p_cm
 #endif
 }
 
+bool RenderingDeviceDriverVulkan::breadcrumb_get_next_id(uint32_t &r_id) {
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+	r_id = breadcrumb_id;
+	return true;
+#else
+	return false;
+#endif
+}
+
+bool RenderingDeviceDriverVulkan::breadcrumb_get_last_executed_id(uint32_t &r_id) {
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+	VmaAllocation allocation = ((BufferInfo *)breadcrumb_buffer.id)->allocation.handle;
+	vmaInvalidateAllocation(allocator, allocation, 0, BREADCRUMB_BUFFER_ENTRIES * sizeof(uint32_t) * 2u);
+	void *ptr = nullptr;
+	if (vmaMapMemory(allocator, allocation, &ptr) != VK_SUCCESS) {
+		return false;
+	}
+	const uint32_t *entries = reinterpret_cast<const uint32_t *>(ptr);
+	r_id = entries[_find_last_breadcrumb(entries) * 2u];
+	vmaUnmapMemory(allocator, allocation);
+	return true;
+#else
+	return false;
+#endif
+}
+
+#if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
+// Scan the whole buffer to find the offset with the highest ID.
+// That means that was the last one to be written.
+//
+// We use "breadcrumb_id - id" to account for wraparound.
+// e.g. breadcrumb_id = 2 and id = 4294967294; then 2 - 4294967294 = 4.
+// The one with the smallest difference is the closest to breadcrumb_id, which means it's
+// the last written command.
+uint32_t RenderingDeviceDriverVulkan::_find_last_breadcrumb(const uint32_t *p_entries) const {
+	uint32_t last = 0u;
+	uint32_t smallest_id_diff = std::numeric_limits<uint32_t>::max();
+	for (uint32_t i = 0u; i < BREADCRUMB_BUFFER_ENTRIES; ++i) {
+		const uint32_t id_diff = breadcrumb_id - p_entries[i * 2u];
+		if (id_diff < smallest_id_diff) {
+			last = i;
+			smallest_id_diff = id_diff;
+		}
+	}
+	return last;
+}
+#endif
+
 void RenderingDeviceDriverVulkan::on_device_lost() const {
 	if (device_functions.GetDeviceFaultInfoEXT == nullptr) {
 		_err_print_error(FUNCTION_STR, __FILE__, __LINE__, "VK_EXT_device_fault not available.");
@@ -7426,24 +7491,8 @@ void RenderingDeviceDriverVulkan::print_lost_device_info() {
 		{
 			_err_print_error_asap("Searching last breadcrumb. We've sent up to ID: " + itos(breadcrumb_id - 1u));
 
-			// Scan the whole buffer to find the offset with the highest ID.
-			// That means that was the last one to be written.
-			//
-			// We use "breadcrumb_id - id" to account for wraparound.
-			// e.g. breadcrumb_id = 2 and id = 4294967294; then 2 - 4294967294 = 4.
-			// The one with the smallest difference is the closest to breadcrumb_id, which means it's
-			// the last written command.
-			uint32_t biggest_id = 0u;
-			uint32_t smallest_id_diff = std::numeric_limits<uint32_t>::max();
 			const uint32_t *breadcrumb_ptr32 = reinterpret_cast<const uint32_t *>(breadcrumb_ptr);
-			for (size_t i = 0u; i < BREADCRUMB_BUFFER_ENTRIES; ++i) {
-				const uint32_t id = breadcrumb_ptr32[i * 2u];
-				const uint32_t id_diff = breadcrumb_id - id;
-				if (id_diff < smallest_id_diff) {
-					biggest_id = i;
-					smallest_id_diff = id_diff;
-				}
-			}
+			const uint32_t biggest_id = _find_last_breadcrumb(breadcrumb_ptr32);
 
 			_err_print_error_asap("Last breadcrumb ID found: " + itos(breadcrumb_ptr32[biggest_id * 2u]));
 

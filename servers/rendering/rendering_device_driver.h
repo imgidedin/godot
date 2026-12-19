@@ -409,6 +409,11 @@ public:
 
 	virtual FenceID fence_create() = 0;
 	virtual Error fence_wait(FenceID p_fence) = 0;
+	// For the report of a GPU that doesn't finish a frame (RenderingDevice::_report_stalled_frame). Whether the fence
+	// was signaled within the time, without resetting it; a driver that can't tell answers that it was.
+	virtual bool fence_wait_for(FenceID p_fence, uint64_t p_timeout_usec) { return true; }
+	// How many acquired swap chain images the submission of this fence waits for.
+	virtual uint32_t fence_get_image_wait_count(FenceID p_fence) { return 0; }
 	virtual void fence_free(FenceID p_fence) = 0;
 
 	/********************/
@@ -855,6 +860,9 @@ public:
 	/**** DEBUG *****/
 	/****************/
 	virtual void command_insert_breadcrumb(CommandBufferID p_cmd_buffer, uint32_t p_data) = 0;
+	// The ID the next breadcrumb will have, and the ID of the last one the GPU wrote. False if the driver doesn't number them.
+	virtual bool breadcrumb_get_next_id(uint32_t &r_id) { return false; }
+	virtual bool breadcrumb_get_last_executed_id(uint32_t &r_id) { return false; }
 
 	/********************/
 	/**** SUBMISSION ****/

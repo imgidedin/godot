@@ -234,6 +234,8 @@ private:
 	BufferID breadcrumb_buffer;
 	uint32_t breadcrumb_offset = 0u;
 	uint32_t breadcrumb_id = 0u;
+
+	uint32_t _find_last_breadcrumb(const uint32_t *p_entries) const;
 #endif
 
 public:
@@ -357,6 +359,8 @@ private:
 public:
 	virtual FenceID fence_create() override final;
 	virtual Error fence_wait(FenceID p_fence) override final;
+	virtual bool fence_wait_for(FenceID p_fence, uint64_t p_timeout_usec) override final;
+	virtual uint32_t fence_get_image_wait_count(FenceID p_fence) override final;
 	virtual void fence_free(FenceID p_fence) override final;
 
 	/********************/
@@ -827,6 +831,8 @@ public:
 	/**** DEBUG *****/
 	/****************/
 	virtual void command_insert_breadcrumb(CommandBufferID p_cmd_buffer, uint32_t p_data) override final;
+	virtual bool breadcrumb_get_next_id(uint32_t &r_id) override final;
+	virtual bool breadcrumb_get_last_executed_id(uint32_t &r_id) override final;
 	void print_lost_device_info();
 	void on_device_lost() const;
 	static String get_vulkan_result(VkResult err);
