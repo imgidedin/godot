@@ -2481,6 +2481,15 @@ void MaterialStorage::material_free(RID p_rid) {
 	material_set_shader(p_rid, RID()); //clean up shader
 	material->dependency.deleted_notify(p_rid);
 
+	{
+		// Jornada: out of the update list under its mutex: other threads may be adding the materials they create, and
+		// the SelfList destructor would remove it without the lock.
+		MutexLock lock(material_update_list_mutex);
+		if (material->update_element.in_list()) {
+			material_update_list.remove(&material->update_element);
+		}
+	}
+
 	material_owner.free(p_rid);
 }
 
