@@ -4170,13 +4170,13 @@ RID RenderingDevice::shader_create_from_bytecode(const Vector<uint8_t> &p_shader
 }
 
 RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint8_t> &p_shader_binary, RID p_placeholder, const Vector<PipelineImmutableSampler> &p_immutable_samplers) {
-	_THREAD_SAFE_METHOD_
-
 	Ref<RenderingShaderContainer> shader_container = driver->get_shader_container_format().create_container();
 	ERR_FAIL_COND_V(shader_container.is_null(), RID());
 
 	bool parsed_container = shader_container->from_bytes(p_shader_binary);
 	ERR_FAIL_COND_V_MSG(!parsed_container, RID(), "Failed to parse shader container from binary.");
+
+	MutexLock lock(_thread_safe_);
 
 	Vector<RDD::ImmutableSampler> driver_immutable_samplers;
 	for (const PipelineImmutableSampler &source_sampler : p_immutable_samplers) {
@@ -4192,7 +4192,16 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
 		driver_immutable_samplers.append(driver_sampler);
 	}
 
+	// Jornada: without the device's lock when the driver allows it. Decompressing the code and creating the modules
+	// takes most of a shader's load, and a shader created in another thread stopped the render thread meanwhile.
+	const bool unlocked = driver->shader_create_is_thread_safe();
+	if (unlocked) {
+		lock.temp_unlock();
+	}
 	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
+	if (unlocked) {
+		lock.temp_relock();
+	}
 	ERR_FAIL_COND_V(!shader_id, RID());
 
 	// All good, let's create modules.
