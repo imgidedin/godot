@@ -3367,6 +3367,9 @@
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a pipeline cache file bigger than this (in MiB) is discarded when the project starts, and a new one is built from the pipelines that are actually used. The cache never shrinks by itself: the pipelines of every changed shader stay in it, and the whole file is read and hashed at each start, and slows every lookup down. Keep it well above what one full session of the project saves, otherwise the cache is discarded at every start.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>

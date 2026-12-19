@@ -8731,6 +8731,15 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	DirAccess::make_dir_recursive_absolute(pipeline_cache_file_path.get_base_dir());
 
 	if (FileAccess::exists(pipeline_cache_file_path)) {
+		// The cache only grows: the API can't remove an entry, so the pipelines of every changed shader stay in
+		// it. Past the limit it starts over, and closing saves only what this session used.
+		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
+		const int64_t file_size = FileAccess::get_size(pipeline_cache_file_path);
+		if (max_size_mb > 0 && file_size > max_size_mb * 1024 * 1024) {
+			print_line(vformat("Pipeline cache: %d MiB is over the limit of %d MiB (rendering/rendering_device/pipeline_cache/max_size_mb), starting over.", file_size / (1024 * 1024), max_size_mb));
+			return Vector<uint8_t>();
+		}
+
 		Error file_error;
 		Vector<uint8_t> file_data = FileAccess::get_file_as_bytes(pipeline_cache_file_path, &file_error);
 		return file_data;

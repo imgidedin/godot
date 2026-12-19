@@ -1831,6 +1831,7 @@ ProjectSettings::ProjectSettings() {
 	// Off: the cache is saved only when the game closes. Every save rewrites the whole file (tens of MiB),
 	// so saving each time it grows by save_chunk_size_mb writes many times its size while it fills up.
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "rendering/rendering_device/pipeline_cache/save_while_running"), true);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/pipeline_cache/max_size_mb", PROPERTY_HINT_RANGE, "0,4096,1,or_greater,suffix:MiB"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/max_descriptors_per_pool", PROPERTY_HINT_RANGE, "1,256,1,or_greater"), 64);
 
 	GLOBAL_DEF_RST("rendering/rendering_device/d3d12/max_resource_descriptors", 65536);
