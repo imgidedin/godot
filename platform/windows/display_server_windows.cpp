@@ -5753,6 +5753,16 @@ LRESULT DisplayServerWindows::_handle_early_window_message(HWND hWnd, UINT uMsg,
 // The window procedure for our window class "Engine", used to handle processing of window-related system messages/events.
 // See: https://docs.microsoft.com/en-us/windows/win32/winmsg/window-procedures
 LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	if (stay_behind && uMsg == WM_WINDOWPOSCHANGING) {
+		// --janela-no-fundo: whatever shows, restyles or resizes the window without activating it (every call of
+		// this file on a no_focus window) leaves it behind the others. Activated by the user (taskbar, Alt+Tab),
+		// it comes forward as any window, and stays there while it is the active one.
+		WINDOWPOS *pos = reinterpret_cast<WINDOWPOS *>(lParam);
+		if ((pos->flags & SWP_NOACTIVATE) && GetForegroundWindow() != hWnd) {
+			pos->hwndInsertAfter = HWND_BOTTOM;
+			pos->flags &= ~SWP_NOZORDER;
+		}
+	}
 	if (drop_events) {
 		if (user_proc) {
 			return CallWindowProcW(user_proc, hWnd, uMsg, wParam, lParam);
@@ -7927,6 +7937,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Dis
 	tested_drivers.clear();
 
 	drop_events = false;
+	stay_behind = OS::get_singleton()->get_cmdline_args().find("--janela-no-fundo") != nullptr;
 	key_event_pos = 0;
 
 	hInstance = static_cast<OS_Windows *>(OS::get_singleton())->get_hinstance();

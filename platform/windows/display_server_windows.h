@@ -496,6 +496,7 @@ class DisplayServerWindows : public DisplayServer {
 
 	bool use_raw_input = false;
 	bool drop_events = false;
+	bool stay_behind = false; // --janela-no-fundo: the windows stay behind the others until the user activates them.
 	bool in_dispatch_input_event = false;
 
 	WNDCLASSEXW wc;
