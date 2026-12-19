@@ -57,6 +57,14 @@ private:
 	mutable String preprocessed_code;
 	mutable Mutex shader_rid_mutex;
 
+	// What the rendering server answered about the uniforms of the current code (it only changes with the code).
+	// Asking waits for the rendering thread, and every copy of a ShaderMaterial asks.
+	mutable Mutex uniforms_mutex;
+	mutable uint32_t uniforms_version = 0;
+	mutable bool uniform_list_known = false;
+	mutable List<PropertyInfo> uniform_list;
+	mutable HashMap<StringName, Variant> uniform_defaults;
+
 	Mode mode = MODE_SPATIAL;
 	HashSet<Ref<ShaderInclude>> include_dependencies;
 	String code;
@@ -92,6 +100,7 @@ public:
 	void inspect_native_shader_code();
 
 	void get_shader_uniform_list(List<PropertyInfo> *p_params, bool p_get_groups = false) const;
+	Variant get_shader_uniform_default(const StringName &p_name) const;
 
 	void set_default_texture_parameter(const StringName &p_name, const Ref<Texture> &p_texture, int p_index = 0);
 	Ref<Texture> get_default_texture_parameter(const StringName &p_name, int p_index = 0) const;

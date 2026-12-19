@@ -161,6 +161,15 @@ void Shader::set_code(const String &p_code) {
 		preprocessed_code = String();
 	}
 
+	{
+		// After the server has the new code: an answer about the old one, still on its way, is not kept.
+		MutexLock lock(uniforms_mutex);
+		uniforms_version++;
+		uniform_list_known = false;
+		uniform_list.clear();
+		uniform_defaults.clear();
+	}
+
 	emit_changed();
 }
 
@@ -182,7 +191,24 @@ void Shader::get_shader_uniform_list(List<PropertyInfo> *p_params, bool p_get_gr
 	_check_shader_rid();
 
 	List<PropertyInfo> local;
-	RenderingServer::get_singleton()->get_shader_parameter_list(shader_rid, &local);
+	bool known;
+	uint32_t version;
+	{
+		MutexLock lock(uniforms_mutex);
+		known = uniform_list_known;
+		version = uniforms_version;
+		if (known) {
+			local = uniform_list;
+		}
+	}
+	if (!known) {
+		RenderingServer::get_singleton()->get_shader_parameter_list(shader_rid, &local);
+		MutexLock lock(uniforms_mutex);
+		if (version == uniforms_version) {
+			uniform_list = local;
+			uniform_list_known = true;
+		}
+	}
 
 #ifdef TOOLS_ENABLED
 	DocData::ClassDoc class_doc;
@@ -236,6 +262,25 @@ void Shader::get_shader_uniform_list(List<PropertyInfo> *p_params, bool p_get_gr
 		EditorHelp::add_doc(class_doc);
 	}
 #endif
+}
+
+Variant Shader::get_shader_uniform_default(const StringName &p_name) const {
+	const RID rid = get_rid();
+	uint32_t version;
+	{
+		MutexLock lock(uniforms_mutex);
+		const Variant *known = uniform_defaults.getptr(p_name);
+		if (known) {
+			return known->duplicate(true);
+		}
+		version = uniforms_version;
+	}
+	const Variant value = RenderingServer::get_singleton()->shader_get_parameter_default(rid, p_name);
+	MutexLock lock(uniforms_mutex);
+	if (version == uniforms_version) {
+		uniform_defaults.insert(p_name, value);
+	}
+	return value.duplicate(true);
 }
 
 RID Shader::get_rid() const {
