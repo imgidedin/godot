@@ -182,7 +182,7 @@ env.CommandNoCache(
 
 # Generate version hash
 gen_hash = env.CommandNoCache(
-    "version_hash.gen.cpp", env.Value(methods.get_git_info()), env.Run(core_builders.version_hash_builder)
+    "version_hash.gen.cpp", env.Value({**methods.get_git_info(), "shader_tools_hash": methods.get_shader_tools_hash()}), env.Run(core_builders.version_hash_builder)
 )
 env.add_source_files(env.core_sources, gen_hash)
 

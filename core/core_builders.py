@@ -42,6 +42,7 @@ def version_hash_builder(target, source, env):
 
 const char *const GODOT_VERSION_HASH = "{git_hash}";
 const unsigned long long GODOT_VERSION_TIMESTAMP = {git_timestamp};
+const char *const GODOT_SHADER_TOOLS_HASH = "{shader_tools_hash}";
 """.format(**source[0].read())
         )
 

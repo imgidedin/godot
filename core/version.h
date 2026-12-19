@@ -81,6 +81,10 @@
 // Git commit hash, generated at build time in `core/version_hash.gen.cpp`.
 extern const char *const GODOT_VERSION_HASH;
 
+// Hash of the sources that turn shader code into what the shader cache stores (compiler and container format),
+// generated at build time in `core/version_hash.gen.cpp`. See `methods.get_shader_tools_hash()`.
+extern const char *const GODOT_SHADER_TOOLS_HASH;
+
 // Git commit date UNIX timestamp (in seconds), generated at build time in `core/version_hash.gen.cpp`.
 // Set to 0 if unknown.
 extern const unsigned long long GODOT_VERSION_TIMESTAMP;

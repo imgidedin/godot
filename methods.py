@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import glob
+import hashlib
 import math
 import os
 import re
@@ -163,6 +164,48 @@ def get_version_info(module_version_string="", silent=False):
             print_info(f"Using version status '{version_info['status']}', overriding the original '{version.status}'.")
 
     return version_info
+
+
+# What decides the bytes the shader cache stores for a given shader source: the compiler, the container format and
+# the code that assembles the variants. `rendering_device.cpp` only forwards the source to them.
+SHADER_TOOLS = [
+    "modules/glslang",
+    "thirdparty/glslang",
+    "thirdparty/re-spirv",
+    "thirdparty/misc/smolv.cpp",
+    "thirdparty/misc/smolv.h",
+    "thirdparty/spirv-headers",
+    "thirdparty/spirv-reflect",
+    "drivers/d3d12/rendering_shader_container_d3d12.cpp",
+    "drivers/d3d12/rendering_shader_container_d3d12.h",
+    "drivers/metal/rendering_shader_container_metal.cpp",
+    "drivers/metal/rendering_shader_container_metal.h",
+    "drivers/vulkan/rendering_shader_container_vulkan.cpp",
+    "drivers/vulkan/rendering_shader_container_vulkan.h",
+    "servers/rendering/rendering_device_commons.cpp",
+    "servers/rendering/rendering_device_commons.h",
+    "servers/rendering/rendering_shader_container.cpp",
+    "servers/rendering/rendering_shader_container.h",
+    "servers/rendering/renderer_rd/shader_rd.cpp",
+    "servers/rendering/renderer_rd/shader_rd.h",
+]
+
+
+def get_shader_tools_hash():
+    digest = hashlib.sha256()
+    for entry in SHADER_TOOLS:
+        path = os.path.join(base_folder, entry)
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"{entry} (methods.SHADER_TOOLS) is missing.")
+        files = [path]
+        if os.path.isdir(path):
+            files = [os.path.join(root, name) for root, _, names in os.walk(path) for name in names]
+        for name in sorted(os.path.relpath(file, base_folder).replace("\\", "/") for file in files):
+            if not name.endswith((".c", ".cpp", ".h", ".hpp", ".hpp11", "SCsub")):
+                continue
+            with open(os.path.join(base_folder, name), "rb") as file:
+                digest.update(name.encode() + b"\0" + file.read().replace(b"\r\n", b"\n") + b"\0")
+    return digest.hexdigest()
 
 
 def get_git_info():
