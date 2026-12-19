@@ -810,9 +810,25 @@ Error GDScript::reload(bool p_keep_state) {
 #endif
 
 	valid = false;
-	GDScriptParser parser;
-	Error err;
-	if (!binary_tokens.is_empty()) {
+	// Jornada: the tree parsed ahead in a worker thread (GDScriptCache::parse_ahead), if it is of this same source.
+	struct AheadParser {
+		GDScriptParser *parser = nullptr;
+		~AheadParser() {
+			if (parser != nullptr) {
+				memdelete(parser);
+			}
+		}
+	} ahead;
+	Error err = OK;
+	if (GDScriptCache::is_script_path(path)) {
+		const uint32_t source_hash = binary_tokens.is_empty() ? source.hash() : hash_djb2_buffer(binary_tokens.ptr(), binary_tokens.size());
+		ahead.parser = GDScriptCache::_take_parsed_ahead(path, GDScriptCache::AHEAD_COMPILE, source_hash, err);
+	}
+	GDScriptParser own_parser;
+	GDScriptParser &parser = ahead.parser != nullptr ? *ahead.parser : own_parser;
+	if (ahead.parser != nullptr) {
+		// (Parsed already, with its result in `err`.)
+	} else if (!binary_tokens.is_empty()) {
 		err = parser.parse_binary(binary_tokens, path);
 	} else {
 		err = parser.parse(source, path, false);
@@ -1132,7 +1148,7 @@ String GDScript::get_script_path() const {
 }
 
 Error GDScript::load_source_code(const String &p_path) {
-	if (p_path.is_empty() || p_path.begins_with("gdscript://") || ResourceLoader::get_resource_type(p_path.get_slice("::", 0)) == "PackedScene") {
+	if (p_path.is_empty() || p_path.begins_with("gdscript://") || GDScriptCache::get_resource_type(p_path.get_slice("::", 0)) == "PackedScene") {
 		return OK;
 	}
 
@@ -2213,7 +2229,7 @@ void GDScriptLanguage::init() {
 #endif // TOOLS_ENABLED
 
 #ifdef DEBUG_ENABLED
-	GDScriptParser::update_project_settings();
+	// (Read already by GDScriptParser::prepare_for_threads(): the parsers running ahead use them by now.)
 	if (!ProjectSettings::get_singleton()->is_connected("settings_changed", callable_mp_static(&GDScriptParser::update_project_settings))) {
 		ProjectSettings::get_singleton()->connect("settings_changed", callable_mp_static(&GDScriptParser::update_project_settings));
 	}

@@ -33,6 +33,7 @@
 #include "gdscript.h"
 #include "gdscript_tokenizer_buffer.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
 #include "core/math/math_defs.h"
@@ -76,6 +77,14 @@ HashMap<String, String> GDScriptParser::theme_color_names;
 #endif // TOOLS_ENABLED
 
 HashMap<StringName, GDScriptParser::AnnotationInfo> GDScriptParser::valid_annotations;
+
+void GDScriptParser::prepare_for_threads() {
+	GDScriptParser parser; // Its constructor fills the annotations and the theme colors.
+	get_builtin_type(StringName());
+#ifdef DEBUG_ENABLED
+	update_project_settings();
+#endif // DEBUG_ENABLED
+}
 
 void GDScriptParser::cleanup() {
 	builtin_types.clear();
@@ -1021,6 +1030,7 @@ void GDScriptParser::parse_extends() {
 			push_error(vformat(R"(Only strings or identifiers can be used after "extends", found "%s" instead.)", Variant::get_type_name(previous.literal.get_type())));
 		}
 		current_class->extends_path = previous.literal;
+		script_paths.push_back(current_class->extends_path);
 
 		if (!match(GDScriptTokenizer::Token::PERIOD)) {
 			return;
@@ -2819,8 +2829,9 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_expression(bool p_can_assi
 GDScriptParser::IdentifierNode *GDScriptParser::parse_identifier() {
 	IdentifierNode *identifier = static_cast<IdentifierNode *>(parse_identifier(nullptr, false));
 #ifdef DEBUG_ENABLED
+	// Jornada: only in the editor (the parsers running ahead start before there is a TextServer).
 	// Check for spoofing here (if available in TextServer) since this isn't called inside expressions. This is only relevant for declarations.
-	if (identifier && TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY) && TS->spoof_check(identifier->name)) {
+	if (identifier && Engine::get_singleton()->is_editor_hint() && TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY) && TS->spoof_check(identifier->name)) {
 		push_warning(identifier, GDScriptWarning::CONFUSABLE_IDENTIFIER, identifier->name.operator String());
 	}
 #endif
@@ -3670,7 +3681,7 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_get_node(ExpressionNode *p
 			String identifier = previous.get_identifier();
 #ifdef DEBUG_ENABLED
 			// Check spoofing.
-			if (TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY) && TS->spoof_check(identifier)) {
+			if (Engine::get_singleton()->is_editor_hint() && TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY) && TS->spoof_check(identifier)) {
 				push_warning(get_node, GDScriptWarning::CONFUSABLE_IDENTIFIER, identifier);
 			}
 #endif
@@ -3703,6 +3714,10 @@ GDScriptParser::ExpressionNode *GDScriptParser::parse_preload(ExpressionNode *p_
 	if (preload->path == nullptr) {
 		push_error(R"(Expected resource path after "(".)");
 	} else if (preload->path->type == Node::LITERAL) {
+		const Variant &literal = static_cast<LiteralNode *>(preload->path)->value;
+		if (literal.get_type() == Variant::STRING) {
+			script_paths.push_back(literal);
+		}
 		override_completion_context(preload->path, COMPLETION_RESOURCE_PATH, preload);
 	}
 

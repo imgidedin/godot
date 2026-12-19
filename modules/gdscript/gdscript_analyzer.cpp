@@ -806,7 +806,7 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 		} else if (ProjectSettings::get_singleton()->has_autoload(first) && ProjectSettings::get_singleton()->get_autoload(first).is_singleton) {
 			const ProjectSettings::AutoloadInfo &autoload = ProjectSettings::get_singleton()->get_autoload(first);
 			String script_path;
-			if (ResourceLoader::get_resource_type(autoload.path) == "PackedScene") {
+			if (GDScriptCache::get_resource_type(autoload.path) == "PackedScene") {
 				// Try to get script from scene if possible.
 				if (GDScriptLanguage::get_singleton()->has_any_global_constant(autoload.name)) {
 					Variant constant = GDScriptLanguage::get_singleton()->get_any_global_constant(autoload.name);
@@ -818,7 +818,7 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 						}
 					}
 				}
-			} else if (ResourceLoader::get_resource_type(autoload.path) == "GDScript") {
+			} else if (GDScriptCache::get_resource_type(autoload.path) == "GDScript") {
 				script_path = autoload.path;
 			}
 			if (script_path.is_empty()) {
@@ -4585,7 +4585,7 @@ void GDScriptAnalyzer::reduce_identifier(GDScriptParser::IdentifierNode *p_ident
 			result.kind = GDScriptParser::DataType::NATIVE;
 			result.builtin_type = Variant::OBJECT;
 			result.native_type = SNAME("Node");
-			if (ResourceLoader::get_resource_type(autoload.path) == "GDScript") {
+			if (GDScriptCache::get_resource_type(autoload.path) == "GDScript") {
 				Ref<GDScriptParserRef> single_parser = parser->get_depended_parser_for(autoload.path);
 				if (single_parser.is_valid()) {
 					Error err = single_parser->raise_status(GDScriptParserRef::INHERITANCE_SOLVED);
@@ -4593,7 +4593,7 @@ void GDScriptAnalyzer::reduce_identifier(GDScriptParser::IdentifierNode *p_ident
 						result = type_from_metatype(single_parser->get_parser()->head->get_datatype());
 					}
 				}
-			} else if (ResourceLoader::get_resource_type(autoload.path) == "PackedScene") {
+			} else if (GDScriptCache::get_resource_type(autoload.path) == "PackedScene") {
 				if (GDScriptLanguage::get_singleton()->has_any_global_constant(name)) {
 					Variant constant = GDScriptLanguage::get_singleton()->get_any_global_constant(name);
 					Node *node = Object::cast_to<Node>(constant);
@@ -4754,8 +4754,9 @@ void GDScriptAnalyzer::reduce_preload(GDScriptParser::PreloadNode *p_preload) {
 
 			// Must load GDScript separately to permit cyclic references
 			// as ResourceLoader::load() detects and rejects those.
-			const String &res_type = ResourceLoader::get_resource_type(p_preload->resolved_path);
-			if (res_type == "GDScript") {
+			// Jornada: a script by its extension, as its loader does. Asking every loader for the type opened each file
+			// once more; the type is only for a resource already being loaded by who preloads it, below.
+			if (GDScriptCache::is_script_path(p_preload->resolved_path)) {
 				Error err = OK;
 				Ref<GDScript> res = get_depended_shallow_script(p_preload->resolved_path, err);
 				p_preload->resource = res;
@@ -4764,9 +4765,9 @@ void GDScriptAnalyzer::reduce_preload(GDScriptParser::PreloadNode *p_preload) {
 				}
 			} else {
 				Error err = OK;
-				p_preload->resource = ResourceLoader::load(p_preload->resolved_path, res_type, ResourceFormatLoader::CACHE_MODE_REUSE, &err);
+				p_preload->resource = ResourceLoader::load(p_preload->resolved_path, "", ResourceFormatLoader::CACHE_MODE_REUSE, &err);
 				if (err == ERR_BUSY) {
-					p_preload->resource = ResourceLoader::ensure_resource_ref_override_for_outer_load(p_preload->resolved_path, res_type);
+					p_preload->resource = ResourceLoader::ensure_resource_ref_override_for_outer_load(p_preload->resolved_path, ResourceLoader::get_resource_type(p_preload->resolved_path));
 				}
 				if (p_preload->resource.is_null()) {
 					push_error(vformat(R"(Could not preload resource file "%s".)", p_preload->resolved_path), p_preload->path);
@@ -6125,14 +6126,11 @@ void GDScriptAnalyzer::is_shadowing(GDScriptParser::IdentifierNode *p_identifier
 	const StringName &name = p_identifier->name;
 
 	{
-		List<MethodInfo> gdscript_funcs;
-		GDScriptLanguage::get_singleton()->get_public_functions(&gdscript_funcs);
-
-		for (MethodInfo &info : gdscript_funcs) {
-			if (info.name == name) {
-				parser->push_warning(p_identifier, GDScriptWarning::SHADOWED_GLOBAL_IDENTIFIER, p_context, name, "built-in function");
-				return;
-			}
+		// Jornada: asked by name ("preload" and "assert" are the two of get_public_functions() that are not utility
+		// functions). Building the list of every public function for each variable was ~5% of compiling the game.
+		if (GDScriptUtilityFunctions::function_exists(name) || name == "preload" || name == "assert") {
+			parser->push_warning(p_identifier, GDScriptWarning::SHADOWED_GLOBAL_IDENTIFIER, p_context, name, "built-in function");
+			return;
 		}
 		if (Variant::has_utility_function(name)) {
 			parser->push_warning(p_identifier, GDScriptWarning::SHADOWED_GLOBAL_IDENTIFIER, p_context, name, "built-in function");

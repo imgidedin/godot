@@ -1349,6 +1349,8 @@ private:
 	String script_path;
 	bool for_completion = false;
 	bool parse_body = true;
+	// The scripts this one names by a literal path (preload(), extends), as written: what to parse ahead.
+	Vector<String> script_paths;
 	bool panic_mode = false;
 	bool can_break = false;
 	bool can_continue = false;
@@ -1663,6 +1665,9 @@ public:
 #endif // TOOLS_ENABLED
 
 	GDScriptParser();
+	const Vector<String> &get_script_paths() const { return script_paths; }
+	// Fills the tables shared by every parser, so that parsers can run in several threads.
+	static void prepare_for_threads();
 	~GDScriptParser();
 
 #ifdef DEBUG_ENABLED

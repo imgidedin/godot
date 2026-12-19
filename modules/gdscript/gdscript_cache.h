@@ -33,6 +33,8 @@
 #include "gdscript.h"
 
 #include "core/object/ref_counted.h"
+#include "core/os/condition_variable.h"
+#include "core/os/mutex.h"
 #include "core/os/safe_binary_mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -101,6 +103,30 @@ class GDScriptCache {
 
 	bool cleared = false;
 
+	// The scripts parsed ahead, waiting for who needs them (see parse_ahead() in the .cpp), and every path asked so far.
+	enum AheadUse {
+		AHEAD_INTERFACE, // For the scripts that depend on it.
+		AHEAD_COMPILE, // For itself.
+		AHEAD_MAX
+	};
+	struct ParsedAhead;
+	HashMap<String, ParsedAhead *> parsed_ahead[AHEAD_MAX];
+	HashSet<String> asked_ahead[AHEAD_MAX];
+	BinaryMutex ahead_mutex;
+	ConditionVariable ahead_changed;
+	uint32_t ahead_tasks = 0;
+	bool cleared_ahead = false;
+	static void _parse_ahead_task(void *p_ahead);
+
+	// The trees the scripts being compiled depend on, held until the outermost one is done. Each was freed when the
+	// script that asked for it was done, and the next one that names the same script parsed and solved it again.
+	LocalVector<Ref<GDScriptParserRef>> held_parsers;
+	uint32_t compiling = 0;
+	void _clear_ahead();
+	static void _parse_ahead(const String &p_path, AheadUse p_use);
+	static void _parse_ahead_of(const GDScriptParser &p_parser, const String &p_path);
+	static GDScriptParser *_take_parsed_ahead(const String &p_path, AheadUse p_use, uint32_t p_source_hash, Error &r_result);
+
 public:
 	static const int BINARY_MUTEX_TAG = 2;
 
@@ -109,6 +135,12 @@ private:
 	friend SafeBinaryMutex<BINARY_MUTEX_TAG> &_get_gdscript_cache_mutex();
 
 public:
+	// Whether the path is of a script by itself (not one inside a scene), by the extension.
+	static bool is_script_path(const String &p_path);
+	// ResourceLoader::get_resource_type(), without opening the file of a script to know that it is one.
+	static String get_resource_type(const String &p_path);
+	// Parses in the worker threads the scripts among `p_paths`, and the ones they name in turn. From any thread.
+	static void parse_ahead(const Vector<String> &p_paths, const String &p_owner = String());
 	static void move_script(const String &p_from, const String &p_to);
 	static void remove_script(const String &p_path);
 	static Ref<GDScriptParserRef> get_parser(const String &p_path, GDScriptParserRef::Status status, Error &r_error, const String &p_owner = String());

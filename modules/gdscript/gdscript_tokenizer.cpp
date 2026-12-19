@@ -30,6 +30,8 @@
 
 #include "gdscript_tokenizer.h"
 
+#include "core/config/engine.h"
+
 #include "core/error/error_macros.h"
 #include "core/string/char_utils.h"
 
@@ -590,7 +592,9 @@ GDScriptTokenizer::Token GDScriptTokenizerText::potential_identifier() {
 
 #ifdef DEBUG_ENABLED
 		// Additional checks for identifiers but only in debug and if it's available in TextServer.
-		if (TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY)) {
+		// Jornada: only in the editor, where the script is written. It compares the identifier with every keyword
+		// (each one's skeleton computed again), for every use of a name with an accent.
+		if (Engine::get_singleton()->is_editor_hint() && TS->has_feature(TextServer::FEATURE_UNICODE_SECURITY)) {
 			int64_t confusable = TS->is_confusable(name, keyword_list);
 			if (confusable >= 0) {
 				push_error(vformat(R"(Identifier "%s" is visually similar to the GDScript keyword "%s" and thus not allowed.)", name, keyword_list[confusable]));

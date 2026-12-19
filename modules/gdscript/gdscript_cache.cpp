@@ -35,8 +35,10 @@
 #include "gdscript_compiler.h"
 #include "gdscript_parser.h"
 
+#include "core/config/engine.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/vector.h"
 
 GDScriptParserRef::Status GDScriptParserRef::get_status() const {
@@ -78,18 +80,30 @@ Error GDScriptParserRef::raise_status(Status p_new_status) {
 			case EMPTY: {
 				// Calling parse will clear the parser, which can destruct another GDScriptParserRef which can clear the last reference to the script with this path, calling remove_script, which clears this GDScriptParserRef.
 				// It's ok if its the first thing done here.
-				get_parser()->clear();
-				status = PARSED;
-				String remapped_path = ResourceLoader::path_remap(path);
-				if (remapped_path.has_extension("gdc")) {
-					Vector<uint8_t> tokens = GDScriptCache::get_binary_tokens(remapped_path);
-					source_hash = hash_djb2_buffer(tokens.ptr(), tokens.size());
-					result = get_parser()->parse_binary(tokens, path);
-				} else {
-					String source = GDScriptCache::get_source_code(remapped_path);
-					source_hash = source.hash();
-					result = get_parser()->parse(source, path, false);
+				const bool fresh = parser == nullptr && analyzer == nullptr;
+				if (!fresh) {
+					get_parser()->clear();
 				}
+				status = PARSED;
+				const String remapped_path = ResourceLoader::path_remap(path);
+				const bool binary = remapped_path.has_extension("gdc");
+				Vector<uint8_t> tokens;
+				String source;
+				if (binary) {
+					tokens = GDScriptCache::get_binary_tokens(remapped_path);
+					source_hash = hash_djb2_buffer(tokens.ptr(), tokens.size());
+				} else {
+					source = GDScriptCache::get_source_code(remapped_path);
+					source_hash = source.hash();
+				}
+				if (fresh) {
+					parser = GDScriptCache::_take_parsed_ahead(path, GDScriptCache::AHEAD_INTERFACE, source_hash, result);
+					if (parser != nullptr) {
+						break;
+					}
+				}
+				result = binary ? get_parser()->parse_binary(tokens, path) : get_parser()->parse(source, path, false);
+				GDScriptCache::_parse_ahead_of(*get_parser(), path);
 			} break;
 			case PARSED: {
 				status = INHERITANCE_SOLVED;
@@ -144,6 +158,171 @@ GDScriptParserRef::~GDScriptParserRef() {
 	if (!abandoned) {
 		MutexLock lock(GDScriptCache::singleton->mutex);
 		GDScriptCache::singleton->parser_map.erase(path);
+	}
+}
+
+// Jornada: parsing is most of what can be done apart from compiling a script (the rest goes one script at a time,
+// under the cache's mutex). The scripts a parsed one names are parsed ahead in the worker threads; whoever needs
+// one takes the parser ready. Each script is parsed twice, as the engine does: for who depends on it
+// (GDScriptParserRef::raise_status) and to compile it (GDScript::reload), and the analyzer writes on each tree.
+// The file may change in between (the game at the title, and the project updated): who takes a parser says which
+// source it wants, and one of another source is thrown away.
+// Only in the game: in the editor the files change all the time.
+struct GDScriptCache::ParsedAhead {
+	enum State {
+		QUEUED, // In the pool, nobody on it.
+		PARSING,
+		PARSED,
+		TAKEN, // Whoever needed it parsed it by itself, instead of waiting for the queue: its task just leaves.
+	};
+	String path;
+	AheadUse use = AHEAD_INTERFACE;
+	State state = QUEUED; // Under ahead_mutex.
+	GDScriptParser *parser = nullptr;
+	uint32_t source_hash = 0;
+	Error result = OK;
+};
+
+bool GDScriptCache::is_script_path(const String &p_path) {
+	const String extension = p_path.get_extension().to_lower();
+	return extension == "gd" || extension == "gdc";
+}
+
+String GDScriptCache::get_resource_type(const String &p_path) {
+	return is_script_path(p_path) ? String("GDScript") : ResourceLoader::get_resource_type(p_path);
+}
+
+void GDScriptCache::_parse_ahead_task(void *p_ahead) {
+	ParsedAhead *ahead = (ParsedAhead *)p_ahead;
+	{
+		MutexLock lock(singleton->ahead_mutex);
+		if (ahead->state == ParsedAhead::TAKEN) {
+			memdelete(ahead);
+			singleton->ahead_tasks--;
+			singleton->ahead_changed.notify_all();
+			return;
+		}
+		ahead->state = ParsedAhead::PARSING;
+	}
+	GDScriptParser *parser = memnew(GDScriptParser);
+	const String remapped_path = ResourceLoader::path_remap(ahead->path);
+	if (remapped_path.has_extension("gdc")) {
+		Vector<uint8_t> tokens = get_binary_tokens(remapped_path);
+		ahead->source_hash = hash_djb2_buffer(tokens.ptr(), tokens.size());
+		ahead->result = parser->parse_binary(tokens, ahead->path);
+	} else {
+		String source = get_source_code(remapped_path);
+		ahead->source_hash = source.hash();
+		ahead->result = parser->parse(source, ahead->path, false);
+	}
+	if (ahead->use == AHEAD_INTERFACE) {
+		parse_ahead(parser->get_script_paths(), ahead->path);
+	}
+
+	MutexLock lock(singleton->ahead_mutex);
+	ahead->parser = parser;
+	ahead->state = ParsedAhead::PARSED;
+	singleton->ahead_tasks--;
+	singleton->ahead_changed.notify_all();
+}
+
+void GDScriptCache::parse_ahead(const Vector<String> &p_paths, const String &p_owner) {
+	if (singleton == nullptr || Engine::get_singleton()->is_editor_hint()) {
+		return;
+	}
+	for (const String &named : p_paths) {
+		if (is_script_path(named)) {
+			const String path = (named.is_relative_path() ? p_owner.get_base_dir().path_join(named) : named).simplify_path();
+			for (int use = 0; use < AHEAD_MAX; use++) {
+				_parse_ahead(path, (AheadUse)use);
+			}
+		}
+	}
+}
+
+void GDScriptCache::_parse_ahead_of(const GDScriptParser &p_parser, const String &p_path) {
+	if (Engine::get_singleton()->is_editor_hint() || !is_script_path(p_path)) {
+		return;
+	}
+	_parse_ahead(p_path, AHEAD_COMPILE);
+	parse_ahead(p_parser.get_script_paths(), p_path);
+}
+
+void GDScriptCache::_parse_ahead(const String &p_path, AheadUse p_use) {
+	{
+		MutexLock lock(singleton->ahead_mutex);
+		if (singleton->cleared_ahead || singleton->asked_ahead[p_use].has(p_path)) {
+			return;
+		}
+		singleton->asked_ahead[p_use].insert(p_path);
+	}
+	if (!FileAccess::exists(ResourceLoader::path_remap(p_path))) {
+		return; // The analyzer reports it.
+	}
+	ParsedAhead *ahead = memnew(ParsedAhead);
+	ahead->path = p_path;
+	ahead->use = p_use;
+	{
+		MutexLock lock(singleton->ahead_mutex);
+		if (singleton->cleared_ahead) {
+			memdelete(ahead);
+			return;
+		}
+		singleton->parsed_ahead[p_use][p_path] = ahead;
+		singleton->ahead_tasks++;
+	}
+	WorkerThreadPool::get_singleton()->add_native_task(&GDScriptCache::_parse_ahead_task, ahead, true, "GDScript parse ahead", true);
+}
+
+GDScriptParser *GDScriptCache::_take_parsed_ahead(const String &p_path, AheadUse p_use, uint32_t p_source_hash, Error &r_result) {
+	MutexLock lock(singleton->ahead_mutex);
+	singleton->asked_ahead[p_use].insert(p_path);
+	HashMap<String, ParsedAhead *>::Iterator E = singleton->parsed_ahead[p_use].find(p_path);
+	if (!E) {
+		return nullptr;
+	}
+	ParsedAhead *ahead = E->value;
+	singleton->parsed_ahead[p_use].remove(E);
+	if (ahead->state == ParsedAhead::QUEUED) {
+		ahead->state = ParsedAhead::TAKEN;
+		return nullptr;
+	}
+	// (A thread is on it, and parsing waits for nothing: it ends.)
+	while (ahead->state != ParsedAhead::PARSED) {
+		singleton->ahead_changed.wait(lock);
+	}
+	GDScriptParser *parser = ahead->parser;
+	const bool same_source = ahead->source_hash == p_source_hash;
+	const Error parse_result = ahead->result;
+	memdelete(ahead);
+	if (!same_source) {
+		memdelete(parser);
+		return nullptr;
+	}
+	r_result = parse_result;
+	return parser;
+}
+
+void GDScriptCache::_clear_ahead() {
+	MutexLock lock(ahead_mutex);
+	cleared_ahead = true;
+	LocalVector<ParsedAhead *> started;
+	for (HashMap<String, ParsedAhead *> &of_use : parsed_ahead) {
+		for (const KeyValue<String, ParsedAhead *> &E : of_use) {
+			if (E.value->state == ParsedAhead::QUEUED) {
+				E.value->state = ParsedAhead::TAKEN; // Its task frees it.
+			} else {
+				started.push_back(E.value);
+			}
+		}
+		of_use.clear();
+	}
+	while (ahead_tasks > 0) {
+		ahead_changed.wait(lock);
+	}
+	for (ParsedAhead *ahead : started) {
+		memdelete(ahead->parser);
+		memdelete(ahead);
 	}
 }
 
@@ -236,6 +415,9 @@ Ref<GDScriptParserRef> GDScriptCache::get_parser(const String &p_path, GDScriptP
 		ref.instantiate();
 		ref->path = p_path;
 		singleton->parser_map[p_path] = ref.ptr();
+		if (singleton->compiling > 0 && !Engine::get_singleton()->is_editor_hint()) {
+			singleton->held_parsers.push_back(ref);
+		}
 	}
 	r_error = ref->raise_status(p_status);
 
@@ -388,9 +570,14 @@ Ref<GDScript> GDScriptCache::get_full_script(const String &p_path, Error &r_erro
 	// Allowing lifting the lock might cause a script to be reloaded multiple times,
 	// which, as a last resort deadlock prevention strategy, is a good tradeoff.
 	{
+		singleton->compiling++;
 		uint32_t allowance_id = WorkerThreadPool::thread_enter_unlock_allowance_zone(singleton->mutex);
 		r_error = script->reload(true);
 		WorkerThreadPool::thread_exit_unlock_allowance_zone(allowance_id);
+		if (--singleton->compiling == 0) {
+			LocalVector<Ref<GDScriptParserRef>> done;
+			SWAP(done, singleton->held_parsers);
+		}
 	}
 
 finish:
@@ -461,6 +648,8 @@ void GDScriptCache::clear() {
 		return;
 	}
 
+	singleton->_clear_ahead();
+
 	MutexLock lock(singleton->mutex);
 
 	if (singleton->cleared) {
@@ -487,6 +676,7 @@ void GDScriptCache::clear() {
 	}
 
 	singleton->parser_map.clear();
+	singleton->held_parsers.clear();
 
 	for (Ref<GDScriptParserRef> &E : parser_map_refs) {
 		if (E.is_valid()) {
@@ -502,6 +692,7 @@ void GDScriptCache::clear() {
 
 GDScriptCache::GDScriptCache() {
 	singleton = this;
+	GDScriptParser::prepare_for_threads();
 }
 
 GDScriptCache::~GDScriptCache() {

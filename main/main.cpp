@@ -151,6 +151,7 @@
 
 #ifdef MODULE_GDSCRIPT_ENABLED
 #include "modules/gdscript/gdscript.h"
+#include "modules/gdscript/gdscript_cache.h"
 #if defined(TOOLS_ENABLED) && !defined(GDSCRIPT_NO_LSP)
 #include "modules/gdscript/language_server/gdscript_language_server.h"
 #endif // TOOLS_ENABLED && !GDSCRIPT_NO_LSP
@@ -3232,6 +3233,22 @@ Error Main::setup2(bool p_show_boot_logo) {
 
 		OS::get_singleton()->benchmark_end_measure("Servers", "Modules and Extensions");
 	}
+
+#ifdef MODULE_GDSCRIPT_ENABLED
+	// Jornada: while the main thread opens the window and the GPU, the worker threads parse the scripts of the
+	// opening: the autoloads and, with a window (the headless runs are tests and tools), the ones the project names
+	// in the setting.
+	if (!editor && !project_manager) {
+		Vector<String> scripts;
+		for (const KeyValue<StringName, ProjectSettings::AutoloadInfo> &E : ProjectSettings::get_singleton()->get_autoload_list()) {
+			scripts.push_back(E.value.path);
+		}
+		if (display_driver != NULL_DISPLAY_DRIVER && ProjectSettings::get_singleton()->has_setting("application/run/scripts_ahead")) {
+			scripts.append_array(PackedStringArray(GLOBAL_GET("application/run/scripts_ahead")));
+		}
+		GDScriptCache::parse_ahead(scripts);
+	}
+#endif // MODULE_GDSCRIPT_ENABLED
 
 	/* Initialize Input */
 
