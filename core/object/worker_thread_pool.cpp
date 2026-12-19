@@ -229,7 +229,7 @@ void WorkerThreadPool::_thread_function(void *p_user) {
 				if (!thread_data->pool->task_queue.first()) {
 					// There wasn't a task available yet.
 					// Let's wait for the next notification, then recheck.
-					thread_data->cond_var.wait(lock);
+					thread_data->pool->_park(thread_data, lock);
 					continue;
 				}
 
@@ -659,7 +659,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 				}
 				relock_unlockables = true;
 
-				p_caller_pool_thread->cond_var.wait(lock);
+				_park(p_caller_pool_thread, lock);
 
 				p_caller_pool_thread->awaited_task = nullptr;
 			}
@@ -686,6 +686,36 @@ void WorkerThreadPool::_switch_runlevel(Runlevel p_runlevel) {
 	control_cond_var.notify_all();
 }
 
+// Sleeps until notified. While the pool is closing, whoever waits for it to have no work left checks again.
+void WorkerThreadPool::_park(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock) {
+	p_thread_data->parked = true;
+	if (runlevel == RUNLEVEL_PRE_EXIT_LANGUAGES) {
+		control_cond_var.notify_all();
+	}
+	p_thread_data->cond_var.wait(p_lock);
+	p_thread_data->parked = false;
+}
+
+// Whether something is queued, running or about to go on. Call it with task_mutex locked.
+bool WorkerThreadPool::_has_pending_work() const {
+	if (task_queue.first() || low_priority_task_queue.first()) {
+		return true;
+	}
+	for (const ThreadData &th : threads) {
+		if (!th.parked) {
+			return true; // Running a task (or between two).
+		}
+		if (th.awaited_task == ThreadData::YIELDING) {
+			if (th.yield_is_over) {
+				return true; // A server's loop with commands to run (e.g., the last frame), not awake yet.
+			}
+		} else if (th.awaited_task && th.awaited_task->completed) {
+			return true; // In the middle of a task, which goes on now that the one it awaited ended.
+		}
+	}
+	return false;
+}
+
 // Returns whether threads have to exit. This may perform the check about handling needed.
 bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock) {
 	bool exit = false;
@@ -693,24 +723,6 @@ bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<Bin
 		case RUNLEVEL_NORMAL: {
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
-			if (!task_queue.first() && !low_priority_task_queue.first()) {
-				if (!p_thread_data->pre_exited_languages) {
-					p_thread_data->pre_exited_languages = true;
-					runlevel_data.pre_exit_languages.num_idle_threads++;
-					control_cond_var.notify_all();
-				}
-				// A thread that found tasks still queued when the runlevel switched went back to sleep
-				// without counting itself; the queues drain, and nothing else would wake it again
-				// (e.g., tasks waiting for a low-priority slot when the engine quits), so the main thread
-				// waited forever in exit_languages_threads(). With the queues now empty, those threads
-				// are woken to count themselves.
-				for (ThreadData &th : threads) {
-					if (!th.pre_exited_languages && !th.signaled && &th != p_thread_data) {
-						th.signaled = true;
-						th.cond_var.notify_one();
-					}
-				}
-			}
 		} break;
 		case RUNLEVEL_EXIT_LANGUAGES: {
 			if (!p_thread_data->exited_languages) {
@@ -1029,9 +1041,12 @@ void WorkerThreadPool::exit_languages_threads() {
 
 	MutexLock lock(task_mutex);
 
-	// Wait until all threads are idle.
+	// Wait until there is nothing left to do: from the next runlevel on, adding a task blocks until finish().
+	// A task that still has to add others (the render thread compiling pipelines for the last frame) would
+	// block there while the main thread waits for it, and the engine would never close. So what counts is the
+	// work left right now, not that each thread was seen idle once.
 	_switch_runlevel(RUNLEVEL_PRE_EXIT_LANGUAGES);
-	while (runlevel_data.pre_exit_languages.num_idle_threads != threads.size()) {
+	while (_has_pending_work()) {
 		control_cond_var.wait(lock);
 	}
 

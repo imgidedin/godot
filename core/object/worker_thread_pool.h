@@ -117,7 +117,7 @@ private:
 		Thread thread;
 		bool signaled : 1;
 		bool yield_is_over : 1;
-		bool pre_exited_languages : 1;
+		bool parked : 1; // Sleeping on cond_var (or about to wake), with nothing taken to run.
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // A pump task is on this thread's stack: the thread only runs the task it awaits (and one pump at most).
 		Task *current_task = nullptr;
@@ -129,7 +129,7 @@ private:
 		ThreadData() :
 				signaled(false),
 				yield_is_over(false),
-				pre_exited_languages(false),
+				parked(false),
 				exited_languages(false),
 				has_pump_task(false) {}
 	};
@@ -137,19 +137,19 @@ private:
 	TightLocalVector<ThreadData> threads;
 	enum Runlevel {
 		RUNLEVEL_NORMAL,
-		RUNLEVEL_PRE_EXIT_LANGUAGES, // Block adding new tasks
+		RUNLEVEL_PRE_EXIT_LANGUAGES, // Finish everything already started or queued (which may add more tasks).
 		RUNLEVEL_EXIT_LANGUAGES, // All threads detach from scripting threads.
 		RUNLEVEL_EXIT,
 	} runlevel = RUNLEVEL_NORMAL;
 	union { // Cleared on every runlevel change.
 		struct {
-			uint32_t num_idle_threads;
-		} pre_exit_languages;
-		struct {
 			uint32_t num_exited_threads;
 		} exit_languages;
 	} runlevel_data;
 	ConditionVariable control_cond_var;
+
+	void _park(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock);
+	bool _has_pending_work() const;
 
 	HashMap<Thread::ID, int> thread_ids;
 	HashMap<
