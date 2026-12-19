@@ -8795,9 +8795,9 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 void RenderingDevice::_save_pipeline_cache(void *p_data) {
 	RenderingDevice *self = static_cast<RenderingDevice *>(p_data);
 
-	self->_thread_safe_.lock();
+	// Without the device lock: copying and hashing hundreds of megabytes under it stopped the rendering thread.
+	// The API synchronizes the cache itself, and update_pipeline_cache() touches nothing of it while a save runs.
 	Vector<uint8_t> cache_blob = self->driver->pipeline_cache_serialize();
-	self->_thread_safe_.unlock();
 
 	if (cache_blob.is_empty()) {
 		return;
