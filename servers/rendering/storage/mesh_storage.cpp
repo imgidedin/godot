@@ -59,10 +59,19 @@ void RendererMeshStorage::multimesh_allocate_data(RID p_multimesh, int p_instanc
 
 		mmi->_stride = mmi->_vf_size_xform + mmi->_vf_size_color + mmi->_vf_size_data;
 
-		int size_in_floats = p_instances * mmi->_stride;
-		mmi->_data_curr.resize_initialized(size_in_floats);
-		mmi->_data_prev.resize_initialized(size_in_floats);
-		mmi->_data_interpolated.resize_initialized(size_in_floats);
+		// The three buffers are CPU copies of the instance data, used only by physics interpolation: a
+		// multimesh without it keeps its data only in the backend (they took 3 times the instance data of
+		// every multimesh). Turning interpolation on fills them (multimesh_set_physics_interpolated).
+		if (mmi->interpolated) {
+			int size_in_floats = p_instances * mmi->_stride;
+			mmi->_data_curr.resize_initialized(size_in_floats);
+			mmi->_data_prev.resize_initialized(size_in_floats);
+			mmi->_data_interpolated.resize_initialized(size_in_floats);
+		} else {
+			mmi->_data_curr.clear();
+			mmi->_data_prev.clear();
+			mmi->_data_interpolated.clear();
+		}
 	}
 
 	_multimesh_allocate_data(p_multimesh, p_instances, p_transform_format, p_use_colors, p_use_custom_data, p_use_indirect);
@@ -266,8 +275,10 @@ Vector<float> RendererMeshStorage::multimesh_get_buffer(RID p_multimesh) const {
 void RendererMeshStorage::multimesh_set_buffer_interpolated(RID p_multimesh, const Vector<float> &p_buffer, const Vector<float> &p_buffer_prev) {
 	MultiMeshInterpolator *mmi = _multimesh_get_interpolator(p_multimesh);
 	if (mmi) {
-		ERR_FAIL_COND_MSG(p_buffer.size() != mmi->_data_curr.size(), "Buffer for current frame should have " + itos(mmi->_data_curr.size()) + " elements, got " + itos(p_buffer.size()) + " instead.");
-		ERR_FAIL_COND_MSG(p_buffer_prev.size() != mmi->_data_prev.size(), "Buffer for previous frame should have " + itos(mmi->_data_prev.size()) + " elements, got " + itos(p_buffer_prev.size()) + " instead.");
+		// (The buffers may not exist yet: only an interpolated multimesh has them. This call fills them.)
+		const int size_in_floats = mmi->_num_instances * mmi->_stride;
+		ERR_FAIL_COND_MSG(p_buffer.size() != size_in_floats, "Buffer for current frame should have " + itos(size_in_floats) + " elements, got " + itos(p_buffer.size()) + " instead.");
+		ERR_FAIL_COND_MSG(p_buffer_prev.size() != size_in_floats, "Buffer for previous frame should have " + itos(size_in_floats) + " elements, got " + itos(p_buffer_prev.size()) + " instead.");
 
 		// We are assuming that mmi->interpolated is the case. (Can possibly assert this?)
 		// Even if this flag hasn't been set - just calling this function suggests interpolation is desired.
@@ -299,6 +310,11 @@ void RendererMeshStorage::multimesh_set_physics_interpolated(RID p_multimesh, bo
 			mmi->_data_curr = _multimesh_get_buffer(p_multimesh);
 			mmi->_data_prev = mmi->_data_curr;
 			mmi->_data_interpolated = mmi->_data_curr;
+		} else {
+			// Without interpolation the data lives only in the backend (see multimesh_allocate_data).
+			mmi->_data_curr.clear();
+			mmi->_data_prev.clear();
+			mmi->_data_interpolated.clear();
 		}
 	}
 }
@@ -313,7 +329,7 @@ void RendererMeshStorage::multimesh_set_physics_interpolation_quality(RID p_mult
 
 void RendererMeshStorage::multimesh_instance_reset_physics_interpolation(RID p_multimesh, int p_index) {
 	MultiMeshInterpolator *mmi = _multimesh_get_interpolator(p_multimesh);
-	if (mmi) {
+	if (mmi && mmi->_data_curr.size()) { // (Only an interpolated multimesh has the buffers.)
 		ERR_FAIL_INDEX(p_index, mmi->_num_instances);
 
 		float *w = mmi->_data_prev.ptrw();
