@@ -537,19 +537,52 @@ public:
 	/**** SHADER ****/
 	/****************/
 private:
+	// The stages that re-spirv specializes per pipeline (the raster stages of a shader with specialization
+	// constants). Their pipelines never use a module of the stage as it is: each one gets a module of its own,
+	// optimized with its constants. So these stages keep no VkShaderModule (the driver would keep its own copy
+	// of the code for nothing) and are not parsed up front: the code stays compressed in the container, and a
+	// stage is parsed by the first pipeline that uses it (many variants of a shader never get a pipeline, and
+	// the parsed form is several times the size of the code). After that the parsed stage is shared by every
+	// pipeline of the shader, as before. A stage that a pipeline cannot specialize (re-spirv fails to parse or
+	// optimize it, or the pipeline has no constants) gets the module of the code as it is, once, kept in `modules`.
+	struct RespvStages {
+		enum State : uint8_t {
+			STATE_OWN_MODULE, // Not specialized by re-spirv: the stage has its module in vk_stages_create_info.
+			STATE_UNPARSED,
+			STATE_PARSED,
+			STATE_PARSE_FAILED, // Pipelines use `modules` (the code as it is), with the constants through the driver.
+		};
+
+		// The bytes of the container (shader_create_from_container), shared with whoever passed them (ShaderRD keeps the
+		// same Vector in its variant data): a stage is read from a container made from them when it is first needed,
+		// so the code is not kept twice.
+		Vector<uint8_t> container_bytes;
+		LocalVector<State> states;
+		LocalVector<respv::Shader> shaders;
+		// The module of the code as it is, made once by the first pipeline that cannot specialize the stage
+		// (re-spirv could not parse or optimize it, or the pipeline has no constants). Null until then.
+		LocalVector<VkShaderModule> modules;
+		BinaryMutex mutex; // Guards states, modules and the parsing of shaders.
+	};
+
 	struct ShaderInfo {
 		String name;
 		VkShaderStageFlags vk_push_constant_stages = 0;
-		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info;
+		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info; // Module is VK_NULL_HANDLE in the stages of respv_stages.
 		TightLocalVector<VkDescriptorSetLayout> vk_descriptor_set_layouts;
-		TightLocalVector<respv::Shader> respv_stage_shaders;
+		RespvStages *respv_stages = nullptr; // Owned; null if no stage is specialized by re-spirv.
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
 
+	const respv::Shader *_shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage);
+	VkShaderModule _shader_respv_stage_module(const ShaderInfo *p_shader_info, uint32_t p_stage);
+	Ref<RenderingShaderContainer> _shader_respv_container(const RespvStages *p_respv_stages);
+	VkShaderModule _shader_stage_module_create(const RenderingShaderContainer &p_container, uint32_t p_stage);
+
 public:
-	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
+	virtual ShaderID shader_create_from_container(const Ref<RenderingShaderContainer> &p_shader_container, const Vector<uint8_t> &p_shader_binary, const Vector<ImmutableSampler> &p_immutable_samplers) override final;
 	virtual bool shader_create_is_thread_safe() const override final { return true; }
 	virtual void shader_free(ShaderID p_shader) override final;
 

@@ -4198,7 +4198,7 @@ RID RenderingDevice::shader_create_from_bytecode_with_samplers(const Vector<uint
 	if (unlocked) {
 		lock.temp_unlock();
 	}
-	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, driver_immutable_samplers);
+	RDD::ShaderID shader_id = driver->shader_create_from_container(shader_container, p_shader_binary, driver_immutable_samplers);
 	if (unlocked) {
 		lock.temp_relock();
 	}
