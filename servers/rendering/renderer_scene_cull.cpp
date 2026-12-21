@@ -2242,8 +2242,14 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		//obtain the frustum endpoints
 
 		Vector3 endpoints[8]; // frustum plane endpoints
-		bool res = camera_matrix.get_endpoints(p_cam_transform, endpoints);
+		// In the camera's space first: there the size of the slice, and with it the size of the texel, is the
+		// same to the last bit wherever the camera is and looks (see DirectionalShadowGrid).
+		Vector3 local_endpoints[8];
+		bool res = camera_matrix.get_endpoints(Transform3D(), local_endpoints);
 		ERR_CONTINUE(!res);
+		for (int j = 0; j < 8; j++) {
+			endpoints[j] = p_cam_transform.xform(local_endpoints[j]);
+		}
 
 		// obtain the light frustum ranges (given endpoints)
 
@@ -2332,23 +2338,26 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		real_t radius = 0;
 		real_t soft_shadow_expand = 0;
+		real_t half_size = 0; // of the split's box, in the light's plane
 		Vector3 center;
+		Vector3 box_center; // `center`, put on the split's grid
 
 		//camera viewport stuff
 
 		for (int j = 0; j < 8; j++) {
-			center += endpoints[j];
+			center += local_endpoints[j];
 		}
 		center /= 8.0;
 
 		//center=x_vec*(x_max-x_min)*0.5 + y_vec*(y_max-y_min)*0.5 + z_vec*(z_max-z_min)*0.5;
 
 		for (int j = 0; j < 8; j++) {
-			real_t d = center.distance_to(endpoints[j]);
+			real_t d = center.distance_to(local_endpoints[j]);
 			if (d > radius) {
 				radius = d;
 			}
 		}
+		center = p_cam_transform.xform(center);
 
 		// how much the soft shadow widens the box of a split of this radius
 		float soft_shadow_angle = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE);
@@ -2356,8 +2365,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			if (soft_shadow_angle <= 0.0) {
 				return 0;
 			}
-			float z_range = (z_vec.dot(center) + p_radius + pancake_size) - (z_vec.dot(center) - p_radius);
-			return Math::tan(Math::deg_to_rad(soft_shadow_angle)) * z_range;
+			return Math::tan(Math::deg_to_rad(soft_shadow_angle)) * (p_radius * 2.0 + pancake_size); // the depth of the split's box
 		};
 
 		// the box of the camera's slice, widened by the soft shadow of a split not kept: the casters that can
@@ -2387,18 +2395,36 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				radius *= 1.0 + cache_margin; // room for the camera to move and turn while it is kept
 			}
 			radius *= texture_size / (texture_size - 2.0); //add a texel by each side
+			// Up to the next step of a ladder, 1% apart: a lens that changes less than that (the zoom of a hit dying
+			// away) keeps the size of the texel, and with it the grid, instead of laying every edge again in each frame.
+			radius = Math::pow(real_t(2.0), Math::ceil(Math::log2(radius) * 64) / 64);
 
 			z_min_cam = z_vec.dot(center) - radius;
 
 			soft_shadow_expand = soft_expand(radius);
+			half_size = radius + soft_shadow_expand;
 
-			// This trick here is what stabilizes the shadow (make potential jaggies to not move)
-			// at the cost of some wasted resolution. Still, the quality increase is very well worth it.
-			const real_t unit = (radius + soft_shadow_expand) * 4.0 / texture_size;
-			x_max_cam = Math::snapped(x_vec.dot(center) + radius + soft_shadow_expand, unit);
-			x_min_cam = Math::snapped(x_vec.dot(center) - radius - soft_shadow_expand, unit);
-			y_max_cam = Math::snapped(y_vec.dot(center) + radius + soft_shadow_expand, unit);
-			y_min_cam = Math::snapped(y_vec.dot(center) - radius - soft_shadow_expand, unit);
+			// The box moves by whole cells (two texels) of the split's grid: that is what stabilizes the shadow
+			// (its jaggies do not move with the camera), at the cost of some wasted resolution. The cells are
+			// counted from the grid's pivot (see DirectionalShadowGrid).
+			const real_t unit = half_size * 4.0 / texture_size;
+			DirectionalShadowGrid &grid = light->shadow_grid[i];
+			if (grid.unit != unit) {
+				// By where the slice is and nothing else: cameras that draw this light in turns, each with its own
+				// size of cell, find their own grid again every time, and none moves the grid of another.
+				grid.unit = unit;
+				grid.pivot = center.snapped(Vector3(radius, radius, radius));
+			}
+			Vector3 to_center = center - grid.pivot;
+			box_center = grid.pivot + (x_vec * (Math::round(x_vec.dot(to_center) / unit) * unit) + y_vec * (Math::round(y_vec.dot(to_center) / unit) * unit) + z_vec * z_vec.dot(to_center));
+			if (to_center.length_squared() > radius * radius * 0.25) {
+				grid.pivot = box_center;
+			}
+
+			x_max_cam = x_vec.dot(box_center) + half_size;
+			x_min_cam = x_vec.dot(box_center) - half_size;
+			y_max_cam = y_vec.dot(box_center) + half_size;
+			y_min_cam = y_vec.dot(box_center) - half_size;
 		}
 
 		//now that we know all ranges, we can proceed to make the light frustum planes, for culling octree
@@ -2412,24 +2438,22 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		{
 			Projection ortho_camera;
-			real_t half_x = (x_max_cam - x_min_cam) * 0.5;
-			real_t half_y = (y_max_cam - y_min_cam) * 0.5;
+			real_t z_range = radius * 2.0 + pancake_size; // (z_max - z_min_cam, without the rounding far from the origin)
+			ortho_camera.set_orthogonal(-half_size, half_size, -half_size, half_size, 0, z_range);
 
-			ortho_camera.set_orthogonal(-half_x, half_x, -half_y, half_y, 0, (z_max - z_min_cam));
-
-			Vector2 uv_scale(1.0 / (x_max_cam - x_min_cam), 1.0 / (y_max_cam - y_min_cam));
+			Vector2 uv_scale(0.5 / half_size, 0.5 / half_size);
 
 			Transform3D ortho_transform;
 			ortho_transform.basis = transform.basis;
-			ortho_transform.origin = x_vec * (x_min_cam + half_x) + y_vec * (y_min_cam + half_y) + z_vec * z_max;
+			ortho_transform.origin = box_center + z_vec * (radius + pancake_size);
 
 			cull.shadows[p_shadow_index].cascades[i].frustum = Frustum(light_frustum_planes);
 			cull.shadows[p_shadow_index].cascades[i].projection = ortho_camera;
 			cull.shadows[p_shadow_index].cascades[i].transform = ortho_transform;
-			cull.shadows[p_shadow_index].cascades[i].zfar = z_max - z_min_cam;
+			cull.shadows[p_shadow_index].cascades[i].zfar = z_range;
 			cull.shadows[p_shadow_index].cascades[i].split = distances[i + 1];
 			cull.shadows[p_shadow_index].cascades[i].shadow_texel_size = radius * 2.0 / texture_size;
-			cull.shadows[p_shadow_index].cascades[i].bias_scale = (z_max - z_min_cam);
+			cull.shadows[p_shadow_index].cascades[i].bias_scale = z_range;
 			cull.shadows[p_shadow_index].cascades[i].range_begin = z_max - z_vec.dot(p_cam_transform.origin);
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
 
@@ -2439,9 +2463,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				cc.projection = ortho_camera;
 				cc.transform = ortho_transform;
 				cc.planes = light_frustum_planes;
-				cc.zfar = z_max - z_min_cam;
+				cc.zfar = z_range;
 				cc.shadow_texel_size = radius * 2.0 / texture_size;
-				cc.bias_scale = z_max - z_min_cam;
+				cc.bias_scale = z_range;
 				cc.uv_scale = uv_scale;
 				cc.x_vec = x_vec;
 				cc.y_vec = y_vec;

@@ -732,6 +732,17 @@ public:
 		}
 	};
 
+	// The texel grid of a directional split. A split samples the world at the points of a grid in the light's
+	// plane, and the edge of a shadow only stands still while the grid does. Held to the origin of the world,
+	// the grid turned about it with the light: 1.5 km away, a light that turns 0.0004 degrees per frame (a
+	// 4 hour day) dragged it 11 mm per frame, and every edge was sampled again at other points, with the
+	// camera still. So it is held to a point of its own, near the split's slice, and turns about that one;
+	// when the slice moves away, the point follows it by whole cells, which leaves the grid where it was.
+	struct DirectionalShadowGrid {
+		real_t unit = 0; // the size of the cell it was placed for: another size is another camera, or another lens
+		Vector3 pivot;
+	};
+
 	struct InstanceLightData : public InstanceBaseData {
 		RID instance;
 		uint64_t last_version;
@@ -747,6 +758,8 @@ public:
 		RSE::LightBakeMode bake_mode;
 		uint32_t max_sdfgi_cascade = 2;
 		uint32_t cull_mask = 0xFFFFFFFF;
+
+		DirectionalShadowGrid shadow_grid[4]; // directional: where the texel grid of each split is held
 
 		// directional: the kept splits (DirectionalLight3D.set_split_cache)
 		DirectionalCascadeCache cascade_cache[4];
