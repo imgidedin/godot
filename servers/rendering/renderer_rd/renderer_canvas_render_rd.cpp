@@ -1542,7 +1542,6 @@ void RendererCanvasRenderRD::CanvasShaderData::_create_pipeline(PipelineKey p_pi
 void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	//compile
 
-	code = p_code;
 	ubo_size = 0;
 	uniforms.clear();
 	uses_screen_texture = false;
@@ -1551,7 +1550,7 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	uses_time = false;
 	_clear_vertex_input_mask_cache();
 
-	if (code.is_empty()) {
+	if (p_code.is_empty()) {
 		return; //just invalid, but no error
 	}
 
@@ -1580,7 +1579,7 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
 	MutexLock lock(canvas_singleton->shader.mutex);
 
-	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, code, &actions, path, gen_code);
+	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, p_code, &actions, path, gen_code);
 	if (err != OK) {
 		if (version.is_valid()) {
 			canvas_singleton->shader.canvas_shader.version_free(version);

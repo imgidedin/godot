@@ -149,7 +149,6 @@ public:
 		Vector<uint32_t> ubo_offsets;
 		uint32_t ubo_size;
 
-		String code;
 
 		BlendMode blend_mode;
 
@@ -267,7 +266,7 @@ private:
 	struct Shader {
 		Mutex *mutex = nullptr;
 		ShaderData *data = nullptr;
-		String code;
+		String code; // Editor only (shader_set_code).
 		String path_hint;
 		ShaderType type;
 		HashMap<StringName, HashMap<int, RID>> default_texture_parameter;

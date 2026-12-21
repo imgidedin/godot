@@ -357,12 +357,11 @@ void Fog::free_fog_shader() {
 void Fog::FogShaderData::set_code(const String &p_code) {
 	//compile
 
-	code = p_code;
 	valid = false;
 	ubo_size = 0;
 	uniforms.clear();
 
-	if (code.is_empty()) {
+	if (p_code.is_empty()) {
 		return; //just invalid, but no error
 	}
 
@@ -378,7 +377,7 @@ void Fog::FogShaderData::set_code(const String &p_code) {
 
 	Fog *fog_singleton = Fog::get_singleton();
 
-	Error err = fog_singleton->volumetric_fog.compiler.compile(RSE::SHADER_FOG, code, &actions, path, gen_code);
+	Error err = fog_singleton->volumetric_fog.compiler.compile(RSE::SHADER_FOG, p_code, &actions, path, gen_code);
 	ERR_FAIL_COND_MSG(err != OK, "Fog shader compilation failed.");
 
 	if (version.is_null()) {

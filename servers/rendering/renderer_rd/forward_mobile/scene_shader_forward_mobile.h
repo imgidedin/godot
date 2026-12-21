@@ -233,7 +233,6 @@ public:
 		Vector<uint32_t> ubo_offsets;
 		uint32_t ubo_size = 0;
 
-		String code;
 
 		DepthDraw depth_draw;
 		DepthTest depth_test;

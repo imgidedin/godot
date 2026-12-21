@@ -56,12 +56,11 @@ using namespace RendererRD;
 void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	//compile
 
-	code = p_code;
 	valid = false;
 	ubo_size = 0;
 	uniforms.clear();
 
-	if (code.is_empty()) {
+	if (p_code.is_empty()) {
 		return; //just invalid, but no error
 	}
 
@@ -106,7 +105,7 @@ void SkyRD::SkyShaderData::set_code(const String &p_code) {
 	// !BAS! Contemplate making `SkyShader sky` accessible from this struct or even part of this struct.
 	RendererSceneRenderRD *scene_singleton = static_cast<RendererSceneRenderRD *>(RendererSceneRenderRD::singleton);
 
-	Error err = scene_singleton->sky.sky_shader.compiler.compile(RSE::SHADER_SKY, code, &actions, path, gen_code);
+	Error err = scene_singleton->sky.sky_shader.compiler.compile(RSE::SHADER_SKY, p_code, &actions, path, gen_code);
 	ERR_FAIL_COND_MSG(err != OK, "Shader compilation failed.");
 
 	if (version.is_null()) {

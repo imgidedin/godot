@@ -1262,12 +1262,11 @@ void MaterialStorage::TexBlitShaderData::set_code(const String &p_code) {
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	// Initialize and compile the shader.
 
-	code = p_code;
 	valid = false;
 	ubo_size = 0;
 	uniforms.clear();
 
-	if (code.is_empty()) {
+	if (p_code.is_empty()) {
 		return; // Just invalid, but no error.
 	}
 
@@ -1286,7 +1285,7 @@ void MaterialStorage::TexBlitShaderData::set_code(const String &p_code) {
 	actions.render_mode_values["blend_disabled"] = Pair<int *, int>(&blend_modei, BLEND_MODE_DISABLED);
 
 	actions.uniforms = &uniforms;
-	Error err = texture_storage->tex_blit_shader.compiler.compile(RSE::SHADER_TEXTURE_BLIT, code, &actions, path, gen_code);
+	Error err = texture_storage->tex_blit_shader.compiler.compile(RSE::SHADER_TEXTURE_BLIT, p_code, &actions, path, gen_code);
 	ERR_FAIL_COND_MSG(err != OK, "Shader compilation failed.");
 
 	if (version.is_null()) {
@@ -2217,7 +2216,13 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	MutexLock lock(*shader->mutex);
 
-	shader->code = p_code;
+	// Jornada: the text is kept only for shader_get_code(), which only the editor calls (its
+	// material conversion tools). In a running game the Shader resource already holds the source
+	// and the ShaderRD version the generated code: a copy here, plus the one each ShaderData kept,
+	// held the preprocessed text of every shader twice (~50 MB with the effect shaders).
+	if (Engine::get_singleton()->is_editor_hint()) {
+		shader->code = p_code;
+	}
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
 
 	ShaderType new_type;
@@ -2305,6 +2310,10 @@ void MaterialStorage::shader_set_path_hint(RID p_shader, const String &p_path) {
 String MaterialStorage::shader_get_code(RID p_shader) const {
 	Shader *shader = shader_owner.get_or_null(p_shader);
 	ERR_FAIL_NULL_V(shader, String());
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		// Jornada: the text is kept only in the editor (shader_set_code); read the Shader resource's code instead.
+		WARN_PRINT_ONCE("RenderingServer.shader_get_code() returns an empty string outside the editor: the code is kept only by the Shader resource (Shader.code).");
+	}
 	return shader->code;
 }
 

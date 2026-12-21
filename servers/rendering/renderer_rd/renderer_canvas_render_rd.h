@@ -153,7 +153,6 @@ class RendererCanvasRenderRD : public RendererCanvasRender {
 		Vector<uint32_t> ubo_offsets;
 		uint32_t ubo_size = 0;
 
-		String code;
 		RID version;
 		PipelineHashMapRD<PipelineKey, CanvasShaderData, void (CanvasShaderData::*)(PipelineKey)> pipeline_hash_map;
 

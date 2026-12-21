@@ -43,12 +43,11 @@ using namespace RendererSceneRenderImplementation;
 void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	//compile
 
-	code = p_code;
 	ubo_size = 0;
 	uniforms.clear();
 	_clear_vertex_input_mask_cache();
 
-	if (code.is_empty()) {
+	if (p_code.is_empty()) {
 		return; //just invalid, but no error
 	}
 
@@ -170,7 +169,7 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 	actions.uniforms = &uniforms;
 
 	MutexLock lock(SceneShaderForwardMobile::singleton_mutex);
-	Error err = SceneShaderForwardMobile::singleton->compiler.compile(RSE::SHADER_SPATIAL, code, &actions, path, gen_code);
+	Error err = SceneShaderForwardMobile::singleton->compiler.compile(RSE::SHADER_SPATIAL, p_code, &actions, path, gen_code);
 
 	if (err != OK) {
 		if (version.is_valid()) {
