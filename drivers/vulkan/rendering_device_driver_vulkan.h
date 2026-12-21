@@ -553,33 +553,44 @@ private:
 	};
 
 	// The stages that re-spirv specializes per pipeline (the raster stages of a shader with specialization
-	// constants). Their pipelines never use a module of the stage as it is: each one gets a module of its own,
-	// optimized with its constants. So these stages keep no VkShaderModule (the driver would keep its own copy
-	// of the code for nothing) and are not parsed up front: the code stays compressed in the container, and a
-	// stage is parsed by the first pipeline that uses it (many variants of a shader never get a pipeline, and
-	// the parsed form is several times the size of the code). After that the parsed stage is shared by every
-	// pipeline of the shader, as before. A stage that a pipeline cannot specialize (re-spirv fails to parse or
-	// optimize it, or the pipeline has no constants) gets the module of the code as it is, once, kept in `modules`.
+	// constants, all of them). Their pipelines never use a module of the stage as it is: each one gets a module of
+	// its own, optimized with its constants. So these stages keep no VkShaderModule (the driver would keep its own
+	// copy of the code for nothing) and are not parsed up front: the code stays compressed in the container, and a
+	// stage is parsed when a pipeline that isn't in the cache needs it (ParsedStage). A stage that a pipeline
+	// cannot specialize (re-spirv fails to parse or optimize it, or the pipeline has no constants) gets the module
+	// of the code as it is, once, kept in `modules`.
 	struct RespvStages {
-		enum State : uint8_t {
-			STATE_OWN_MODULE, // Not specialized by re-spirv: the stage has its module in vk_stages_create_info.
-			STATE_UNPARSED,
-			STATE_PARSED,
-			STATE_PARSE_FAILED, // Pipelines use `modules` (the code as it is), with the constants through the driver.
-		};
-
 		// The bytes of the container (shader_create_from_container), shared with whoever passed them (ShaderRD keeps the
 		// same Vector in its variant data): a stage is read from a container made from them when it is first needed,
 		// so the code is not kept twice.
 		Vector<uint8_t> container_bytes;
 		LocalVector<StageKey> code_keys; // Of the code of the container, without constants (_stage_key).
-		LocalVector<State> states;
-		LocalVector<respv::Shader> shaders;
 		// The module of the code as it is, made once by the first pipeline that cannot specialize the stage
 		// (re-spirv could not parse or optimize it, or the pipeline has no constants). Null until then.
 		LocalVector<VkShaderModule> modules;
-		BinaryMutex mutex; // Guards states, modules and the parsing of shaders.
+		BinaryMutex mutex; // Guards modules.
 	};
+
+	// A stage parsed by re-spirv, by the key of its code. It takes several times the size of the code, and once its
+	// pipelines exist nothing needs it: it goes away some time after its last use. Not right away, because the
+	// pipelines of a shader come in waves (the ones of a surface when it enters the scene, the ones for another view
+	// once every surface is there, the specialized ones as they are drawn). If a pipeline needs it later, it is parsed
+	// again.
+	class ParsedStage : public RefCounted {
+		GDSOFTCLASS(ParsedStage, RefCounted);
+
+	public:
+		respv::Shader shader; // Empty if re-spirv could not parse it.
+		bool parsed = false;
+		BinaryMutex mutex; // Held while it is parsed: the other pipelines that want it wait.
+		uint64_t last_used_msec = 0; // Guarded by parsed_stages_mutex.
+	};
+
+	static constexpr uint64_t PARSED_STAGE_KEEP_MSEC = 30 * 1000;
+	static constexpr uint32_t PARSED_STAGES_RELEASED_PER_FRAME = 4; // (Up to ~60 us each: a loading leaves thousands.)
+	HashMap<StageKey, Ref<ParsedStage>, StageKey> parsed_stages; // In the order of the last use.
+	BinaryMutex parsed_stages_mutex;
+	SafeNumeric<uint32_t> parsed_stages_total; // In the whole session.
 
 	struct ShaderInfo {
 		String name;
@@ -592,7 +603,8 @@ private:
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
 
-	const respv::Shader *_shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage);
+	Ref<ParsedStage> _shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage);
+	void _release_unused_parsed_stages();
 	VkShaderModule _shader_respv_stage_module(const ShaderInfo *p_shader_info, uint32_t p_stage);
 	Ref<RenderingShaderContainer> _shader_respv_container(const RespvStages *p_respv_stages);
 	VkShaderModule _shader_stage_module_create(const RenderingShaderContainer &p_container, uint32_t p_stage);

@@ -4837,21 +4837,16 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 		const bool respv_stage = store_respv && (stage == SHADER_STAGE_VERTEX || stage == SHADER_STAGE_FRAGMENT || stage == SHADER_STAGE_TESSELATION_CONTROL || stage == SHADER_STAGE_TESSELATION_EVALUATION);
 
 		if (respv_stage) {
-			// No module and no parsing now (RespvStages): the first pipeline that uses the stage parses it.
+			// No module and no parsing now (RespvStages).
 			if (shader_info.respv_stages == nullptr) {
 				shader_info.respv_stages = memnew(RespvStages);
 				shader_info.respv_stages->container_bytes = p_shader_binary;
 				shader_info.respv_stages->code_keys.resize_initialized(stage_count);
-				shader_info.respv_stages->states.resize_initialized(stage_count);
-				shader_info.respv_stages->shaders.resize(stage_count);
 				shader_info.respv_stages->modules.resize_initialized(stage_count);
 			}
-			shader_info.respv_stages->states[i] = RespvStages::STATE_UNPARSED;
-			if (shader_module_identifier_support) {
-				// (Of the code alone: the container has bytes that change when the same shader is compiled again.)
-				const PackedByteArray &code = p_shader_container->shaders[i].code_compressed_bytes;
-				CryptoCore::md5(code.ptr(), code.size(), (uint8_t *)shader_info.respv_stages->code_keys[i].md5);
-			}
+			// (Of the code alone: the container has bytes that change when the same shader is compiled again.)
+			const PackedByteArray &code = p_shader_container->shaders[i].code_compressed_bytes;
+			CryptoCore::md5(code.ptr(), code.size(), (uint8_t *)shader_info.respv_stages->code_keys[i].md5);
 #if RECORD_PIPELINE_STATISTICS
 			// (The statistics want the code of every stage.)
 			if (!_shader_stage_spirv(*p_shader_container.ptr(), i, decoded_spirv, error_text)) {
@@ -5027,31 +5022,55 @@ void RenderingDeviceDriverVulkan::shader_destroy_modules(ShaderID p_shader) {
 	}
 }
 
-const respv::Shader *RenderingDeviceDriverVulkan::_shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage) {
-	RespvStages *respv_stages = p_shader_info->respv_stages;
-	MutexLock lock(respv_stages->mutex);
-	if (respv_stages->states[p_stage] == RespvStages::STATE_UNPARSED) {
+Ref<RenderingDeviceDriverVulkan::ParsedStage> RenderingDeviceDriverVulkan::_shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage) {
+	const RespvStages *respv_stages = p_shader_info->respv_stages;
+	const StageKey &key = respv_stages->code_keys[p_stage];
+	Ref<ParsedStage> parsed_stage;
+	{
+		MutexLock lock(parsed_stages_mutex);
+		HashMap<StageKey, Ref<ParsedStage>, StageKey>::Iterator kept = parsed_stages.find(key);
+		if (kept) {
+			parsed_stage = kept->value;
+			parsed_stages.remove(kept);
+		} else {
+			parsed_stage.instantiate();
+		}
+		parsed_stages.insert(key, parsed_stage); // (The last one.)
+		parsed_stage->last_used_msec = OS::get_singleton()->get_ticks_msec();
+	}
+
+	MutexLock lock(parsed_stage->mutex);
+	if (!parsed_stage->parsed) {
 		PackedByteArray spirv;
 		String error_text;
 		const Ref<RenderingShaderContainer> container = _shader_respv_container(respv_stages);
-		ERR_FAIL_COND_V(container.is_null(), nullptr);
-		bool parsed = _shader_stage_spirv(*container.ptr(), p_stage, spirv, error_text);
-		ERR_FAIL_COND_V_MSG(!parsed, nullptr, error_text); // (Stays unparsed: the module of the stage would fail the same way.)
-		// Inlined: the parsed shader keeps its own copy of the code. Copied, not moved: the copy has no spare
-		// capacity left over from parsing (the stage stays in memory for the rest of the game).
-		const respv::Shader parsed_shader(spirv.ptr(), spirv.size(), true);
-		respv_stages->shaders[p_stage] = parsed_shader;
-		if (respv_stages->shaders[p_stage].empty()) {
+		ERR_FAIL_COND_V(container.is_null(), Ref<ParsedStage>());
+		// (If it fails it stays unparsed: the module of the stage would fail the same way.)
+		ERR_FAIL_COND_V_MSG(!_shader_stage_spirv(*container.ptr(), p_stage, spirv, error_text), Ref<ParsedStage>(), error_text);
+		parsed_stage->shader.parse(spirv.ptr(), spirv.size(), true); // Inlined: it keeps its own copy of the code.
+		parsed_stage->parsed = true;
+		parsed_stages_total.increment();
 #if RESPV_VERBOSE
+		if (parsed_stage->shader.empty()) {
 			print_line("re-spirv failed to parse the shader, skipping optimization.");
-#endif
-			respv_stages->states[p_stage] = RespvStages::STATE_PARSE_FAILED;
-		} else {
-			respv_stages->states[p_stage] = RespvStages::STATE_PARSED;
 		}
+#endif
 	}
-	// (A parsed stage never changes again, and the vector is never resized: it is read without the lock.)
-	return respv_stages->states[p_stage] == RespvStages::STATE_PARSED ? &respv_stages->shaders[p_stage] : nullptr;
+	return parsed_stage; // (It never changes again: it is read without the lock.)
+}
+
+void RenderingDeviceDriverVulkan::_release_unused_parsed_stages() {
+	Ref<ParsedStage> released[PARSED_STAGES_RELEASED_PER_FRAME]; // (Freed after the lock.)
+	MutexLock lock(parsed_stages_mutex);
+	const uint64_t now = OS::get_singleton()->get_ticks_msec();
+	for (Ref<ParsedStage> &stage : released) {
+		HashMap<StageKey, Ref<ParsedStage>, StageKey>::Iterator oldest = parsed_stages.begin();
+		if (!oldest || now - oldest->value->last_used_msec < PARSED_STAGE_KEEP_MSEC) {
+			break;
+		}
+		stage = oldest->value;
+		parsed_stages.remove(oldest);
+	}
 }
 
 VkShaderModule RenderingDeviceDriverVulkan::_shader_respv_stage_module(const ShaderInfo *p_shader_info, uint32_t p_stage) {
@@ -6853,14 +6872,12 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	for (uint32_t i = 0; i < shader_info->vk_stages_create_info.size(); i++) {
 		vk_pipeline_stages[i] = shader_info->vk_stages_create_info[i];
-		// (Decided by the module in the creation info, which never changes after the shader is created: the states
-		// are written by other threads under the lock.)
-		const bool respv_stage = shader_info->respv_stages != nullptr && shader_info->vk_stages_create_info[i].module == VK_NULL_HANDLE;
 
 		bool use_pipeline_spec_constants = true;
-		if (respv_stage && p_specialization_constants.size()) {
-			const respv::Shader *respv_shader = _shader_respv_stage(shader_info, i);
-			if (respv_shader != nullptr) {
+		if (shader_info->respv_stages != nullptr && p_specialization_constants.size()) {
+			const Ref<ParsedStage> parsed_stage = _shader_respv_stage(shader_info, i);
+			if (parsed_stage.is_valid() && !parsed_stage->shader.empty()) {
+				const respv::Shader &respv_shader = parsed_stage->shader;
 #if RECORD_PIPELINE_STATISTICS
 				uint64_t respv_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
@@ -6876,7 +6893,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 #if RESPV_DONT_REMOVE_DEAD_CODE
 				respv_options.removeDeadCode = false;
 #endif
-				if (respv::Optimizer::run(*respv_shader, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
+				if (respv::Optimizer::run(respv_shader, respv_spec_constants.ptr(), respv_spec_constants.size(), respv_optimized_data, respv_options)) {
 #if RESPV_VERBOSE
 					String spec_constants;
 					for (uint32_t j = 0; j < p_specialization_constants.size(); j++) {
@@ -6886,7 +6903,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 						}
 					}
 
-					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", respv_shader->inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
+					print_line(vformat("re-spirv transformed the shader from %d bytes to %d bytes with constants %s (%d).", respv_shader.inlinedSpirvWords.size() * sizeof(uint32_t), respv_optimized_data.size(), spec_constants, p_shader.id));
 #endif
 
 					// Create the shader module with the optimized output.
@@ -7904,6 +7921,7 @@ inline String RenderingDeviceDriverVulkan::get_vulkan_result(VkResult err) {
 
 void RenderingDeviceDriverVulkan::begin_segment(uint32_t p_frame_index, uint32_t p_frames_drawn) {
 	// Per-frame segments are not required in Vulkan.
+	_release_unused_parsed_stages();
 }
 
 void RenderingDeviceDriverVulkan::end_segment() {
@@ -8330,6 +8348,8 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 		small_allocs_pools.remove(E);
 	}
 	vmaDestroyAllocator(allocator);
+
+	print_verbose(vformat("Vulkan: re-spirv parsed %d shader stages, %d of them still in memory.", parsed_stages_total.get(), parsed_stages.size()));
 
 	// Destroy linearly allocated descriptor pools.
 	for (KeyValue<int, DescriptorSetPools> &pool_map : linear_descriptor_set_pools) {
