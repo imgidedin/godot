@@ -5849,22 +5849,89 @@ bool RenderingDeviceDriverVulkan::_stage_identifier_get(const StageKey &p_key, S
 }
 
 void RenderingDeviceDriverVulkan::_stage_identifier_add(const StageKey &p_key, const VkPipelineShaderStageCreateInfo &p_stage) {
-	VkShaderModuleIdentifierEXT module_identifier = {};
-	module_identifier.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT;
-	device_functions.GetShaderModuleIdentifierEXT(vk_device, p_stage.module, &module_identifier);
-	ERR_FAIL_COND(module_identifier.identifierSize == 0 || module_identifier.identifierSize > VK_MAX_SHADER_MODULE_IDENTIFIER_SIZE_EXT);
-
-	StageIdentifier identifier;
+	StageIdentifier identifier = _module_identifier(p_stage.module);
 	identifier.key = p_key;
-	identifier.size = module_identifier.identifierSize;
 	identifier.specialized_by_driver = p_stage.pSpecializationInfo != nullptr;
-	memcpy(identifier.data, module_identifier.identifier, module_identifier.identifierSize);
-
 	RWLockWrite lock(stage_identifiers_lock);
 	stage_identifiers.insert(p_key, identifier);
 }
 
+RenderingDeviceDriverVulkan::StageIdentifier RenderingDeviceDriverVulkan::_module_identifier(VkShaderModule p_module) const {
+	VkShaderModuleIdentifierEXT module_identifier = {};
+	module_identifier.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_IDENTIFIER_EXT;
+	device_functions.GetShaderModuleIdentifierEXT(vk_device, p_module, &module_identifier);
+	StageIdentifier identifier;
+	identifier.size = MIN(module_identifier.identifierSize, VK_MAX_SHADER_MODULE_IDENTIFIER_SIZE_EXT);
+	memcpy(identifier.data, module_identifier.identifier, identifier.size);
+	return identifier;
+}
+
+// The stage with the identifier of its module instead of the module. p_identifier and r_create_info must live until
+// the pipeline is created.
+void RenderingDeviceDriverVulkan::_stage_use_identifier(const StageIdentifier &p_identifier, VkPipelineShaderStageModuleIdentifierCreateInfoEXT &r_create_info, VkPipelineShaderStageCreateInfo &r_stage) {
+	r_create_info = {};
+	r_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_MODULE_IDENTIFIER_CREATE_INFO_EXT;
+	r_create_info.identifierSize = p_identifier.size;
+	r_create_info.pIdentifier = p_identifier.data;
+	r_stage.pNext = &r_create_info;
+	r_stage.module = VK_NULL_HANDLE;
+}
+
 int RenderingDeviceDriverVulkan::caching_instance_count = 0;
+
+bool RenderingDeviceDriverVulkan::pipeline_cache_is_compatible(const Vector<uint8_t> &p_data) const {
+	if (p_data.size() < (int64_t)sizeof(PipelineCacheHeader)) {
+		return false;
+	}
+	const PipelineCacheHeader *loaded_header = reinterpret_cast<const PipelineCacheHeader *>(p_data.ptr());
+	const PipelineCacheHeader *current_header = &pipelines_cache.header;
+	return loaded_header->magic == current_header->magic &&
+			loaded_header->vendor_id == current_header->vendor_id &&
+			loaded_header->device_id == current_header->device_id &&
+			loaded_header->driver_version == current_header->driver_version &&
+			memcmp(loaded_header->uuid, current_header->uuid, VK_UUID_SIZE) == 0 &&
+			loaded_header->driver_abi == current_header->driver_abi;
+}
+
+// Makes a cache with the data of a file (none: an empty cache) and keeps the identifiers that come with it. False if
+// the data isn't valid.
+bool RenderingDeviceDriverVulkan::_pipeline_cache_load(const Vector<uint8_t> &p_data, VkPipelineCache &r_vk_cache, size_t &r_size) {
+	const uint8_t *initial_data = nullptr;
+	uint32_t initial_size = 0;
+
+	if (!p_data.is_empty()) {
+		if (!pipeline_cache_is_compatible(p_data)) {
+			print_verbose("Invalid Vulkan pipelines cache header. This may be due to an engine change, GPU change or graphics driver version change.");
+			return false;
+		}
+		const PipelineCacheHeader *header = reinterpret_cast<const PipelineCacheHeader *>(p_data.ptr());
+		initial_data = p_data.ptr() + sizeof(PipelineCacheHeader);
+		initial_size = header->data_size;
+		const uint64_t size = p_data.size() - sizeof(PipelineCacheHeader);
+		if (header->data_size + uint64_t(header->stage_identifier_count) * sizeof(StageIdentifier) != size || header->data_hash != hash_murmur3_buffer(initial_data, size)) {
+			print_verbose("Corrupt Vulkan pipelines cache.");
+			return false;
+		}
+
+		RWLockWrite lock(stage_identifiers_lock);
+		for (uint32_t i = 0; i < header->stage_identifier_count; i++) {
+			StageIdentifier identifier;
+			memcpy(&identifier, initial_data + initial_size + i * sizeof(StageIdentifier), sizeof(StageIdentifier));
+			stage_identifiers.insert(identifier.key, identifier);
+		}
+	}
+
+	VkPipelineCacheCreateInfo cache_info = {};
+	cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+	// The driver copies the initial data; p_data is not needed afterwards.
+	cache_info.initialDataSize = initial_size;
+	cache_info.pInitialData = initial_data;
+
+	VkResult err = vkCreatePipelineCache(vk_device, &cache_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE), &r_vk_cache);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("vkCreatePipelineCache failed with error %d.", err));
+	r_size = initial_size;
+	return true;
+}
 
 bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p_data) {
 	if (caching_instance_count) {
@@ -5873,63 +5940,20 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 	}
 	caching_instance_count++;
 
-	pipelines_cache.current_size = 0;
-	const uint8_t *initial_data = nullptr;
-
-	// Parse.
-	{
-		if (p_data.is_empty()) {
-			// No pre-existing cache, just create it.
-		} else if (p_data.size() <= (int)sizeof(PipelineCacheHeader)) {
-			print_verbose("Invalid/corrupt Vulkan pipelines cache. Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");
-		} else {
-			const PipelineCacheHeader *loaded_header = reinterpret_cast<const PipelineCacheHeader *>(p_data.ptr());
-			if (loaded_header->magic != PipelineCacheHeader::MAGIC) {
-				print_verbose("Invalid Vulkan pipelines cache magic number. Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");
-			} else {
-				const uint8_t *loaded_buffer_start = p_data.ptr() + sizeof(PipelineCacheHeader);
-				const uint32_t loaded_buffer_size = p_data.size() - sizeof(PipelineCacheHeader);
-				const PipelineCacheHeader *current_header = &pipelines_cache.header;
-				if (uint64_t(loaded_header->data_size) + uint64_t(loaded_header->stage_identifier_count) * sizeof(StageIdentifier) != loaded_buffer_size ||
-						loaded_header->data_hash != hash_murmur3_buffer(loaded_buffer_start, loaded_buffer_size) ||
-						loaded_header->vendor_id != current_header->vendor_id ||
-						loaded_header->device_id != current_header->device_id ||
-						loaded_header->driver_version != current_header->driver_version ||
-						memcmp(loaded_header->uuid, current_header->uuid, VK_UUID_SIZE) != 0 ||
-						loaded_header->driver_abi != current_header->driver_abi) {
-					print_verbose("Invalid Vulkan pipelines cache header. This may be due to an engine change, GPU change or graphics driver version change. Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");
-				} else {
-					pipelines_cache.current_size = loaded_header->data_size;
-					initial_data = loaded_buffer_start;
-
-					RWLockWrite lock(stage_identifiers_lock);
-					stage_identifiers.reserve(loaded_header->stage_identifier_count);
-					for (uint32_t i = 0; i < loaded_header->stage_identifier_count; i++) {
-						StageIdentifier identifier;
-						memcpy(&identifier, loaded_buffer_start + loaded_header->data_size + i * sizeof(StageIdentifier), sizeof(StageIdentifier));
-						stage_identifiers.insert(identifier.key, identifier);
-					}
-				}
-			}
-		}
+	if (_pipeline_cache_load(p_data, pipelines_cache.vk_cache, pipelines_cache.current_size)) {
+		return true;
 	}
+	print_verbose("Existing shader pipeline cache will be ignored, which may result in stuttering during gameplay.");
+	return _pipeline_cache_load(Vector<uint8_t>(), pipelines_cache.vk_cache, pipelines_cache.current_size);
+}
 
-	// Create.
-	{
-		VkPipelineCacheCreateInfo cache_info = {};
-		cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-		// The driver copies the initial data; p_data is not needed afterwards.
-		cache_info.initialDataSize = pipelines_cache.current_size;
-		cache_info.pInitialData = initial_data;
-
-		VkResult err = vkCreatePipelineCache(vk_device, &cache_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE), &pipelines_cache.vk_cache);
-		if (err != VK_SUCCESS) {
-			WARN_PRINT("vkCreatePipelinecache failed with error " + itos(err) + ".");
-			return false;
-		}
+bool RenderingDeviceDriverVulkan::pipeline_cache_add_read_only(const Vector<uint8_t> &p_data) {
+	ERR_FAIL_COND_V(pipelines_cache.vk_cache == VK_NULL_HANDLE || pipelines_cache.vk_read_only_cache != VK_NULL_HANDLE, false);
+	if (!shader_module_identifier_support) {
+		return false; // (Only with an identifier is looking a pipeline up sure not to compile it, into the wrong cache.)
 	}
-
-	return true;
+	size_t size = 0;
+	return !p_data.is_empty() && _pipeline_cache_load(p_data, pipelines_cache.vk_read_only_cache, size);
 }
 
 void RenderingDeviceDriverVulkan::pipeline_cache_free() {
@@ -5937,6 +5961,10 @@ void RenderingDeviceDriverVulkan::pipeline_cache_free() {
 
 	vkDestroyPipelineCache(vk_device, pipelines_cache.vk_cache, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE));
 	pipelines_cache.vk_cache = VK_NULL_HANDLE;
+	if (pipelines_cache.vk_read_only_cache != VK_NULL_HANDLE) {
+		vkDestroyPipelineCache(vk_device, pipelines_cache.vk_read_only_cache, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE));
+		pipelines_cache.vk_read_only_cache = VK_NULL_HANDLE;
+	}
 
 	DEV_ASSERT(caching_instance_count > 0);
 	caching_instance_count--;
@@ -6767,36 +6795,41 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		specialization_info.pMapEntries = specialization_entries;
 	}
 
-	// From the cache, by the identifiers of the modules (StageIdentifier): if the pipeline isn't there, or one of the
-	// modules was never made, it is created with the modules, below. Only the shaders of re-spirv (it has all of
-	// their raster stages): the modules of the others are kept with the shader.
+	// First from the caches, by the identifiers of the modules (StageIdentifier). If the pipeline isn't there, or if
+	// one of the modules was never made, it is created with the modules, below.
 	StageKey *stage_keys = nullptr;
-	if (shader_info->respv_stages != nullptr && shader_module_identifier_support && pipelines_cache.vk_cache != VK_NULL_HANDLE) {
-		stage_keys = ALLOCA_ARRAY(StageKey, pipeline_create_info.stageCount);
-		StageIdentifier *identifiers = ALLOCA_ARRAY(StageIdentifier, pipeline_create_info.stageCount);
-		VkPipelineShaderStageModuleIdentifierCreateInfoEXT *identifiers_create_info = ALLOCA_ARRAY(VkPipelineShaderStageModuleIdentifierCreateInfoEXT, pipeline_create_info.stageCount);
+	if (shader_module_identifier_support && pipelines_cache.vk_cache != VK_NULL_HANDLE) {
+		const uint32_t stage_count = pipeline_create_info.stageCount;
+		StageIdentifier *identifiers = ALLOCA_ARRAY(StageIdentifier, stage_count);
+		VkPipelineShaderStageModuleIdentifierCreateInfoEXT *identifiers_create_info = ALLOCA_ARRAY(VkPipelineShaderStageModuleIdentifierCreateInfoEXT, stage_count);
+		if (shader_info->respv_stages != nullptr) {
+			stage_keys = ALLOCA_ARRAY(StageKey, stage_count); // (re-spirv has all the raster stages of a shader, or none.)
+		}
 		bool all_known = true;
-		for (uint32_t i = 0; i < pipeline_create_info.stageCount; i++) {
+		for (uint32_t i = 0; i < stage_count; i++) {
 			vk_pipeline_stages[i] = shader_info->vk_stages_create_info[i];
-			stage_keys[i] = _stage_key(shader_info->respv_stages->code_keys[i], p_specialization_constants);
-			if (!_stage_identifier_get(stage_keys[i], identifiers[i])) {
-				all_known = false;
-				continue;
+			if (stage_keys != nullptr) {
+				stage_keys[i] = _stage_key(shader_info->respv_stages->code_keys[i], p_specialization_constants);
+				if (!_stage_identifier_get(stage_keys[i], identifiers[i])) {
+					all_known = false;
+					continue;
+				}
+			} else {
+				identifiers[i] = _module_identifier(vk_pipeline_stages[i].module);
+				identifiers[i].specialized_by_driver = p_specialization_constants.size() > 0;
 			}
 			if (identifiers[i].specialized_by_driver) {
 				vk_pipeline_stages[i].pSpecializationInfo = &specialization_info;
 			}
-			identifiers_create_info[i] = {};
-			identifiers_create_info[i].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_MODULE_IDENTIFIER_CREATE_INFO_EXT;
-			identifiers_create_info[i].identifierSize = identifiers[i].size;
-			identifiers_create_info[i].pIdentifier = identifiers[i].data;
-			vk_pipeline_stages[i].pNext = &identifiers_create_info[i];
+			_stage_use_identifier(identifiers[i], identifiers_create_info[i], vk_pipeline_stages[i]);
 		}
 
 		if (all_known) {
 			pipeline_create_info.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
-			if (vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline) == VK_SUCCESS) {
-				return PipelineID(vk_pipeline);
+			for (VkPipelineCache vk_cache : { pipelines_cache.vk_read_only_cache, pipelines_cache.vk_cache }) {
+				if (vk_cache != VK_NULL_HANDLE && vkCreateGraphicsPipelines(vk_device, vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline) == VK_SUCCESS) {
+					return PipelineID(vk_pipeline);
+				}
 			}
 			pipeline_create_info.flags = 0;
 		}
@@ -7419,6 +7452,18 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	}
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
+	if (pipelines_cache.vk_read_only_cache != VK_NULL_HANDLE) {
+		// (By the identifier, not to compile it into this cache: it isn't saved.)
+		const StageIdentifier identifier = _module_identifier(pipeline_create_info.stage.module);
+		VkPipelineShaderStageModuleIdentifierCreateInfoEXT identifier_create_info;
+		VkComputePipelineCreateInfo cached_create_info = pipeline_create_info;
+		cached_create_info.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+		_stage_use_identifier(identifier, identifier_create_info, cached_create_info.stage);
+		if (vkCreateComputePipelines(vk_device, pipelines_cache.vk_read_only_cache, 1, &cached_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline) == VK_SUCCESS) {
+			return PipelineID(vk_pipeline);
+		}
+	}
+
 	VkResult err = vkCreateComputePipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
 

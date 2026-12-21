@@ -1237,6 +1237,7 @@ private:
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 
 	Vector<uint8_t> _load_pipeline_cache();
+	Vector<uint8_t> _load_read_only_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);
 
 	struct ComputePipeline {

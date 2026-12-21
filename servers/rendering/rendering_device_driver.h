@@ -620,6 +620,13 @@ public:
 	// ----- CACHE -----
 
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) = 0;
+	// Whether the saved data of a cache is of this device and of this version of its driver, which are the only ones that
+	// can use it. The first PIPELINE_CACHE_HEADER_MAX_SIZE bytes are enough.
+	static constexpr int PIPELINE_CACHE_HEADER_MAX_SIZE = 256;
+	virtual bool pipeline_cache_is_compatible(const Vector<uint8_t> &p_data) const { return false; }
+	// A second cache, after pipeline_cache_create(). It is only read: each pipeline is looked up in it first, and what
+	// isn't there goes to the other one, which is the one that is saved. False if the driver can't use it.
+	virtual bool pipeline_cache_add_read_only(const Vector<uint8_t> &p_data) { return false; }
 	virtual void pipeline_cache_free() = 0;
 	virtual size_t pipeline_cache_query_size() = 0;
 	virtual Vector<uint8_t> pipeline_cache_serialize() = 0;

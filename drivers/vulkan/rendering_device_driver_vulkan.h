@@ -705,6 +705,8 @@ private:
 	StageKey _stage_key(const StageKey &p_code_key, VectorView<PipelineSpecializationConstant> p_specialization_constants) const;
 	bool _stage_identifier_get(const StageKey &p_key, StageIdentifier &r_identifier) const;
 	void _stage_identifier_add(const StageKey &p_key, const VkPipelineShaderStageCreateInfo &p_stage);
+	StageIdentifier _module_identifier(VkShaderModule p_module) const;
+	static void _stage_use_identifier(const StageIdentifier &p_identifier, VkPipelineShaderStageModuleIdentifierCreateInfoEXT &r_create_info, VkPipelineShaderStageCreateInfo &r_stage);
 
 	// The file has this header, the data of the driver and then the identifiers (StageIdentifier).
 	struct PipelineCacheHeader {
@@ -729,7 +731,10 @@ private:
 		// and are freed once used, instead of being kept for the whole run (hundreds of MiB).
 		PipelineCacheHeader header;
 		VkPipelineCache vk_cache = VK_NULL_HANDLE;
+		VkPipelineCache vk_read_only_cache = VK_NULL_HANDLE; // Looked up first. Never compiled into, nor saved.
 	};
+
+	bool _pipeline_cache_load(const Vector<uint8_t> &p_data, VkPipelineCache &r_vk_cache, size_t &r_size);
 
 	static int caching_instance_count;
 	PipelineCache pipelines_cache;
@@ -746,6 +751,8 @@ public:
 	// ----- CACHE -----
 
 	virtual bool pipeline_cache_create(const Vector<uint8_t> &p_data) override final;
+	virtual bool pipeline_cache_is_compatible(const Vector<uint8_t> &p_data) const override final;
+	virtual bool pipeline_cache_add_read_only(const Vector<uint8_t> &p_data) override final;
 	virtual void pipeline_cache_free() override final;
 	virtual size_t pipeline_cache_query_size() override final;
 	virtual Vector<uint8_t> pipeline_cache_serialize() override final;

@@ -3365,6 +3365,7 @@
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/enable" type="bool" setter="" getter="" default="true">
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
+			The cache is saved in [code]user://vulkan[/code]. A file with the same name in [code]res://.godot/vulkan[/code] is another cache, that the project only reads: the pipelines that are there aren't compiled, nor saved again in the cache of the user. It only works with the same GPU and the same version of the driver that made it, and is ignored with any other.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="0">
