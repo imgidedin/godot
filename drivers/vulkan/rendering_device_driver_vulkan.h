@@ -592,17 +592,44 @@ private:
 	BinaryMutex parsed_stages_mutex;
 	SafeNumeric<uint32_t> parsed_stages_total; // In the whole session.
 
+	// Shaders with the same bindings share their layouts: the variants of the materials are thousands of shaders with a
+	// few hundred different layouts among them, and NVIDIA's driver takes ~20 KiB and ~75 us for each pipeline layout.
+	// The key is everything that the layout is made from.
+	struct LayoutKey {
+		Vector<uint64_t> words;
+
+		uint32_t hash() const { return hash_murmur3_buffer(words.ptr(), words.size() * sizeof(uint64_t)); }
+		bool operator==(const LayoutKey &p_other) const { return words == p_other.words; }
+	};
+
+	template <typename T>
+	struct SharedLayout {
+		T vk_layout = VK_NULL_HANDLE;
+		uint32_t shaders = 0; // The ones that use it: with the last one it goes away.
+	};
+
+	HashMap<LayoutKey, SharedLayout<VkDescriptorSetLayout>> descriptor_set_layouts;
+	HashMap<LayoutKey, SharedLayout<VkPipelineLayout>> pipeline_layouts;
+	uint32_t pipeline_layouts_created = 0;
+	uint32_t pipeline_layouts_requested = 0;
+	BinaryMutex layouts_mutex;
+
 	struct ShaderInfo {
 		String name;
 		VkShaderStageFlags vk_push_constant_stages = 0;
 		TightLocalVector<VkPipelineShaderStageCreateInfo> vk_stages_create_info; // Module is VK_NULL_HANDLE in the stages of respv_stages.
 		TightLocalVector<VkDescriptorSetLayout> vk_descriptor_set_layouts;
+		TightLocalVector<LayoutKey> descriptor_set_layout_keys;
+		LayoutKey pipeline_layout_key;
 		RespvStages *respv_stages = nullptr; // Owned; null if no stage is specialized by re-spirv.
 		TightLocalVector<Vector<uint8_t>> spirv_stage_bytes;
 		TightLocalVector<uint64_t> original_stage_size;
 		VkPipelineLayout vk_pipeline_layout = VK_NULL_HANDLE;
 	};
 
+	VkResult _shader_add_descriptor_set_layout(ShaderInfo &r_shader_info, const VkDescriptorSetLayoutCreateInfo &p_create_info);
+	VkResult _shader_set_pipeline_layout(ShaderInfo &r_shader_info, const VkPipelineLayoutCreateInfo &p_create_info);
+	void _shader_release_layouts(const ShaderInfo &p_shader_info);
 	Ref<ParsedStage> _shader_respv_stage(const ShaderInfo *p_shader_info, uint32_t p_stage);
 	void _release_unused_parsed_stages();
 	VkShaderModule _shader_respv_stage_module(const ShaderInfo *p_shader_info, uint32_t p_stage);

@@ -4931,14 +4931,11 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 				layout_create_info.pBindings = &placeholder_binding;
 			}
 
-			VkDescriptorSetLayout layout = VK_NULL_HANDLE;
-			res = vkCreateDescriptorSetLayout(vk_device, &layout_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT), &layout);
+			res = _shader_add_descriptor_set_layout(shader_info, layout_create_info);
 			if (res) {
 				error_text = vformat("Error (%d) creating descriptor set layout for set %d.", res, i);
 				break;
 			}
-
-			shader_info.vk_descriptor_set_layouts.push_back(layout);
 		}
 	}
 
@@ -4958,7 +4955,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 			pipeline_layout_create_info.pPushConstantRanges = push_constant_range;
 		}
 
-		res = vkCreatePipelineLayout(vk_device, &pipeline_layout_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_LAYOUT), &shader_info.vk_pipeline_layout);
+		res = _shader_set_pipeline_layout(shader_info, pipeline_layout_create_info);
 		if (res != VK_SUCCESS) {
 			error_text = vformat("Couldn't create Vulkan pipeline layout (VkResult error %d).", res);
 		}
@@ -4969,9 +4966,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 		for (uint32_t i = 0; i < shader_info.vk_stages_create_info.size(); i++) {
 			vkDestroyShaderModule(vk_device, shader_info.vk_stages_create_info[i].module, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SHADER_MODULE));
 		}
-		for (uint32_t i = 0; i < shader_info.vk_descriptor_set_layouts.size(); i++) {
-			vkDestroyDescriptorSetLayout(vk_device, shader_info.vk_descriptor_set_layouts[i], VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT));
-		}
+		_shader_release_layouts(shader_info);
 		if (shader_info.respv_stages != nullptr) {
 			memdelete(shader_info.respv_stages);
 		}
@@ -4988,11 +4983,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 void RenderingDeviceDriverVulkan::shader_free(ShaderID p_shader) {
 	ShaderInfo *shader_info = (ShaderInfo *)p_shader.id;
 
-	for (uint32_t i = 0; i < shader_info->vk_descriptor_set_layouts.size(); i++) {
-		vkDestroyDescriptorSetLayout(vk_device, shader_info->vk_descriptor_set_layouts[i], VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT));
-	}
-
-	vkDestroyPipelineLayout(vk_device, shader_info->vk_pipeline_layout, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_LAYOUT));
+	_shader_release_layouts(*shader_info);
 
 	shader_destroy_modules(p_shader);
 
@@ -5019,6 +5010,86 @@ void RenderingDeviceDriverVulkan::shader_destroy_modules(ShaderID p_shader) {
 		}
 		memdelete(si->respv_stages);
 		si->respv_stages = nullptr;
+	}
+}
+
+VkResult RenderingDeviceDriverVulkan::_shader_add_descriptor_set_layout(ShaderInfo &r_shader_info, const VkDescriptorSetLayoutCreateInfo &p_create_info) {
+	LayoutKey key;
+	for (uint32_t i = 0; i < p_create_info.bindingCount; i++) {
+		const VkDescriptorSetLayoutBinding &binding = p_create_info.pBindings[i];
+		const bool immutable_samplers = binding.pImmutableSamplers != nullptr;
+		key.words.push_back(uint64_t(binding.binding) | uint64_t(binding.descriptorCount) << 32);
+		key.words.push_back(uint64_t(binding.descriptorType) | uint64_t(immutable_samplers) << 31 | uint64_t(binding.stageFlags) << 32);
+		for (uint32_t j = 0; immutable_samplers && j < binding.descriptorCount; j++) {
+			key.words.push_back(uint64_t(binding.pImmutableSamplers[j]));
+		}
+	}
+
+	MutexLock lock(layouts_mutex);
+	HashMap<LayoutKey, SharedLayout<VkDescriptorSetLayout>>::Iterator shared = descriptor_set_layouts.find(key);
+	if (!shared) {
+		SharedLayout<VkDescriptorSetLayout> created;
+		const VkResult err = vkCreateDescriptorSetLayout(vk_device, &p_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT), &created.vk_layout);
+		if (err != VK_SUCCESS) {
+			return err;
+		}
+		_set_object_name(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)created.vk_layout, r_shader_info.name);
+		shared = descriptor_set_layouts.insert(key, created);
+	}
+	shared->value.shaders++;
+	r_shader_info.vk_descriptor_set_layouts.push_back(shared->value.vk_layout);
+	r_shader_info.descriptor_set_layout_keys.push_back(shared->key); // (The same words of the map, not a copy.)
+	return VK_SUCCESS;
+}
+
+VkResult RenderingDeviceDriverVulkan::_shader_set_pipeline_layout(ShaderInfo &r_shader_info, const VkPipelineLayoutCreateInfo &p_create_info) {
+	// (The layouts of the sets are shared: the same handles are the same layouts. And they don't go away before this
+	// one, because every shader that uses it uses them too.)
+	LayoutKey key;
+	for (uint32_t i = 0; i < p_create_info.setLayoutCount; i++) {
+		key.words.push_back(uint64_t(p_create_info.pSetLayouts[i]));
+	}
+	for (uint32_t i = 0; i < p_create_info.pushConstantRangeCount; i++) {
+		const VkPushConstantRange &range = p_create_info.pPushConstantRanges[i];
+		key.words.push_back(uint64_t(range.offset) | uint64_t(range.size) << 32);
+		key.words.push_back(range.stageFlags);
+	}
+	key.words.push_back(p_create_info.setLayoutCount);
+
+	MutexLock lock(layouts_mutex);
+	HashMap<LayoutKey, SharedLayout<VkPipelineLayout>>::Iterator shared = pipeline_layouts.find(key);
+	if (!shared) {
+		SharedLayout<VkPipelineLayout> created;
+		const VkResult err = vkCreatePipelineLayout(vk_device, &p_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_LAYOUT), &created.vk_layout);
+		if (err != VK_SUCCESS) {
+			return err;
+		}
+		_set_object_name(VK_OBJECT_TYPE_PIPELINE_LAYOUT, (uint64_t)created.vk_layout, r_shader_info.name + " Pipeline Layout");
+		shared = pipeline_layouts.insert(key, created);
+		pipeline_layouts_created++;
+	}
+	pipeline_layouts_requested++;
+	shared->value.shaders++;
+	r_shader_info.vk_pipeline_layout = shared->value.vk_layout;
+	r_shader_info.pipeline_layout_key = shared->key;
+	return VK_SUCCESS;
+}
+
+void RenderingDeviceDriverVulkan::_shader_release_layouts(const ShaderInfo &p_shader_info) {
+	MutexLock lock(layouts_mutex);
+	if (p_shader_info.vk_pipeline_layout != VK_NULL_HANDLE) {
+		HashMap<LayoutKey, SharedLayout<VkPipelineLayout>>::Iterator shared = pipeline_layouts.find(p_shader_info.pipeline_layout_key);
+		if (--shared->value.shaders == 0) {
+			vkDestroyPipelineLayout(vk_device, shared->value.vk_layout, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_LAYOUT));
+			pipeline_layouts.remove(shared);
+		}
+	}
+	for (const LayoutKey &key : p_shader_info.descriptor_set_layout_keys) {
+		HashMap<LayoutKey, SharedLayout<VkDescriptorSetLayout>>::Iterator shared = descriptor_set_layouts.find(key);
+		if (--shared->value.shaders == 0) {
+			vkDestroyDescriptorSetLayout(vk_device, shared->value.vk_layout, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT));
+			descriptor_set_layouts.remove(shared);
+		}
 	}
 }
 
@@ -7952,11 +8023,7 @@ void RenderingDeviceDriverVulkan::set_object_name(ObjectType p_type, ID p_driver
 			}
 		} break;
 		case OBJECT_TYPE_SHADER: {
-			const ShaderInfo *shader_info = (const ShaderInfo *)p_driver_id.id;
-			for (uint32_t i = 0; i < shader_info->vk_descriptor_set_layouts.size(); i++) {
-				_set_object_name(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)shader_info->vk_descriptor_set_layouts[i], p_name);
-			}
-			_set_object_name(VK_OBJECT_TYPE_PIPELINE_LAYOUT, (uint64_t)shader_info->vk_pipeline_layout, p_name + " Pipeline Layout");
+			// All it has are layouts that other shaders can also be using, named after the shader that made them.
 		} break;
 		case OBJECT_TYPE_UNIFORM_SET: {
 			const UniformSetInfo *usi = (const UniformSetInfo *)p_driver_id.id;
@@ -8350,6 +8417,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	vmaDestroyAllocator(allocator);
 
 	print_verbose(vformat("Vulkan: re-spirv parsed %d shader stages, %d of them still in memory.", parsed_stages_total.get(), parsed_stages.size()));
+	print_verbose(vformat("Vulkan: %d shaders shared %d pipeline layouts.", pipeline_layouts_requested, pipeline_layouts_created));
 
 	// Destroy linearly allocated descriptor pools.
 	for (KeyValue<int, DescriptorSetPools> &pool_map : linear_descriptor_set_pools) {
