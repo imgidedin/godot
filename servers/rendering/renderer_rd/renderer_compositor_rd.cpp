@@ -130,6 +130,10 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
+
+	if (shader_cache_cleaner != nullptr) {
+		shader_cache_cleaner->process();
+	}
 }
 
 void RendererCompositorRD::end_frame(bool p_present) {
@@ -171,6 +175,11 @@ void RendererCompositorRD::initialize() {
 uint64_t RendererCompositorRD::frame = 1;
 
 void RendererCompositorRD::finalize() {
+	if (shader_cache_cleaner != nullptr) {
+		memdelete(shader_cache_cleaner);
+		shader_cache_cleaner = nullptr;
+	}
+
 	texture_storage->_tex_blit_shader_free();
 	memdelete(scene);
 	memdelete(canvas);
@@ -354,6 +363,12 @@ RendererCompositorRD::RendererCompositorRD() {
 		Ref<DirAccess> res_da = DirAccess::open(shader_cache_res_dir);
 		if (res_da.is_valid()) {
 			ShaderRD::set_shader_cache_res_dir(shader_cache_res_dir);
+		}
+
+		// (Not in the editor: its shader cache is in the directory of the project, and other tools also write there.)
+		const uint32_t unused_days = GLOBAL_GET("rendering/shader_compiler/shader_cache/max_unused_days");
+		if (unused_days > 0 && !Engine::get_singleton()->is_editor_hint() && !ShaderRD::get_shader_cache_user_dir().is_empty()) {
+			shader_cache_cleaner = memnew(ShaderCacheCleaner(ShaderRD::get_shader_cache_user_dir(), unused_days));
 		}
 	}
 
