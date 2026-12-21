@@ -2344,12 +2344,13 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		//camera viewport stuff
 
-		for (int j = 0; j < 8; j++) {
-			center += local_endpoints[j];
-		}
-		center /= 8.0;
-
-		//center=x_vec*(x_max-x_min)*0.5 + y_vec*(y_max-y_min)*0.5 + z_vec*(z_max-z_min)*0.5;
+		// The box is the one about a sphere that holds the slice, so its size does not change when the camera turns.
+		// The smallest such sphere: its center is on the camera's axis, as far from the corners of the near plane as
+		// from those of the far one, or on the far plane if that is past it (a wide lens, a thin slice). About the
+		// mean of the corners it was up to 15% wider, and the texels with it.
+		const Vector3 &far_corner = local_endpoints[0];
+		const Vector3 &near_corner = local_endpoints[4];
+		center.z = MAX((far_corner.length_squared() - near_corner.length_squared()) / (2.0 * (far_corner.z - near_corner.z)), far_corner.z);
 
 		for (int j = 0; j < 8; j++) {
 			real_t d = center.distance_to(local_endpoints[j]);
