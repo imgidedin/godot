@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/rw_lock.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/paged_allocator.h"
@@ -131,6 +132,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		// Debug device fault.
 		PFN_vkGetDeviceFaultInfoEXT GetDeviceFaultInfoEXT = nullptr;
 
+		// Shader module identifiers.
+		PFN_vkGetShaderModuleIdentifierEXT GetShaderModuleIdentifierEXT = nullptr;
+
 		// Raytracing extensions.
 		PFN_vkCreateAccelerationStructureKHR CreateAccelerationStructureKHR = nullptr;
 		PFN_vkDestroyAccelerationStructureKHR DestroyAccelerationStructureKHR = nullptr;
@@ -170,6 +174,8 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool ray_query_support = false;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
+	bool shader_module_identifier_support = false; // Pipelines are looked up in the cache without their code.
+	uint8_t shader_module_identifier_algorithm[VK_UUID_SIZE] = {};
 	bool present_wait_support = false; // VK_KHR_present_id and VK_KHR_present_wait: max_fps paced in phase with the display.
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
@@ -537,6 +543,15 @@ public:
 	/**** SHADER ****/
 	/****************/
 private:
+	// What the module of a stage is made from: the code of the stage and, in the ones that re-spirv specializes, the
+	// constants of the pipeline.
+	struct StageKey {
+		uint32_t md5[4] = {};
+
+		static uint32_t hash(const StageKey &p_key) { return p_key.md5[0]; }
+		bool operator==(const StageKey &p_other) const { return memcmp(md5, p_other.md5, sizeof(md5)) == 0; }
+	};
+
 	// The stages that re-spirv specializes per pipeline (the raster stages of a shader with specialization
 	// constants). Their pipelines never use a module of the stage as it is: each one gets a module of its own,
 	// optimized with its constants. So these stages keep no VkShaderModule (the driver would keep its own copy
@@ -557,6 +572,7 @@ private:
 		// same Vector in its variant data): a stage is read from a container made from them when it is first needed,
 		// so the code is not kept twice.
 		Vector<uint8_t> container_bytes;
+		LocalVector<StageKey> code_keys; // Of the code of the container, without constants (_stage_key).
 		LocalVector<State> states;
 		LocalVector<respv::Shader> shaders;
 		// The module of the code as it is, made once by the first pipeline that cannot specialize the stage
@@ -670,10 +686,34 @@ public:
 	/**** PIPELINE ****/
 	/******************/
 private:
+	// The driver finds a pipeline in its cache by the modules of its stages, and nearly all of the time that creating a
+	// cached pipeline takes goes into making them again: re-spirv parses the stage (which also stays in memory for the
+	// next pipelines) and optimizes it with the constants. VK_EXT_shader_module_identifier finds the pipeline by an
+	// identifier of each module, a few bytes that don't change from a session to another. So the identifier of the
+	// module of every stage is kept, and saved with the cache: a pipeline that is there needs no code at all.
+	struct StageIdentifier {
+		StageKey key;
+		uint16_t size = 0;
+		uint16_t specialized_by_driver = 0; // The module is the code as it is, and the constants go with the stage.
+		uint8_t data[VK_MAX_SHADER_MODULE_IDENTIFIER_SIZE_EXT] = {};
+	};
+
+	HashMap<StageKey, StageIdentifier, StageKey> stage_identifiers;
+	RWLock stage_identifiers_lock;
+	uint8_t stage_key_seed[16] = {}; // What the modules depend on besides the code and the constants.
+
+	StageKey _stage_key(const StageKey &p_code_key, VectorView<PipelineSpecializationConstant> p_specialization_constants) const;
+	bool _stage_identifier_get(const StageKey &p_key, StageIdentifier &r_identifier) const;
+	void _stage_identifier_add(const StageKey &p_key, const VkPipelineShaderStageCreateInfo &p_stage);
+
+	// The file has this header, the data of the driver and then the identifiers (StageIdentifier).
 	struct PipelineCacheHeader {
+		static constexpr uint32_t MAGIC = 870 + VK_PIPELINE_CACHE_HEADER_VERSION_ONE; // (868 + ... doesn't have the identifiers.)
+
 		uint32_t magic = 0;
 		uint32_t data_size = 0;
-		uint64_t data_hash = 0;
+		uint32_t stage_identifier_count = 0;
+		uint64_t data_hash = 0; // Of all that follows the header.
 		uint32_t vendor_id = 0;
 		uint32_t device_id = 0;
 		uint32_t driver_version = 0;
@@ -683,8 +723,8 @@ private:
 
 	struct PipelineCache {
 		String file_path;
-		size_t current_size = 0;
-		// This device's header (data size and hash are filled per serialization). The cache data itself
+		size_t current_size = 0; // Of the data of the driver.
+		// This device's header (sizes and hash are filled per serialization). The cache data itself
 		// lives only in the driver: the file read at startup and each serialized blob belong to the caller
 		// and are freed once used, instead of being kept for the whole run (hundreds of MiB).
 		PipelineCacheHeader header;
