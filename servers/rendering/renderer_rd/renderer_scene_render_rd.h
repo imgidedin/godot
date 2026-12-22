@@ -346,6 +346,7 @@ public:
 	_FORCE_INLINE_ RSE::ViewportDebugDraw get_debug_draw_mode() const {
 		return debug_draw;
 	}
+	virtual bool is_unlit() const override { return debug_draw == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW; }
 
 	virtual void set_time(double p_time, double p_step) override;
 
