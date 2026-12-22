@@ -6080,25 +6080,35 @@ size_t RenderingDeviceDriverVulkan::pipeline_cache_query_size() {
 Vector<uint8_t> RenderingDeviceDriverVulkan::pipeline_cache_serialize() {
 	DEV_ASSERT(pipelines_cache.vk_cache);
 
+	uint32_t stage_identifier_count = 0;
+	{
+		RWLockRead lock(stage_identifiers_lock);
+		stage_identifier_count = stage_identifiers.size();
+	}
+
 	// A new buffer each time, owned by the caller: it is freed once written, instead of staying alive
-	// until the next serialization.
+	// until the next serialization. (With room for the identifiers from the start: growing it afterwards
+	// would copy hundreds of megabytes.)
 	Vector<uint8_t> buffer;
-	buffer.resize(pipelines_cache.current_size + sizeof(PipelineCacheHeader));
+	buffer.resize(sizeof(PipelineCacheHeader) + pipelines_cache.current_size + stage_identifier_count * sizeof(StageIdentifier));
 
 	VkResult err = vkGetPipelineCacheData(vk_device, pipelines_cache.vk_cache, &pipelines_cache.current_size, buffer.ptrw() + sizeof(PipelineCacheHeader));
 	// Incomplete is OK because the cache may have grown since the size was queried (unless when exiting).
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, Vector<uint8_t>(), vformat("Couldn't get Vulkan pipeline cache data (VkResult error %d).", err));
 
-	// The identifiers go right after the data, which may now be smaller than what the buffer was made for.
-	uint32_t stage_identifier_count = 0;
-	uint32_t data_size = pipelines_cache.current_size;
+	// The identifiers go right after the data, which may now be smaller than what the buffer was made for (it only
+	// shrinks in place). Only the ones counted above: they are the first ones of the map, which never loses any. The
+	// ones added since are for the next time. Compiling a pipeline waits for this lock: nothing but the copy goes in it.
+	const uint32_t data_size = pipelines_cache.current_size + stage_identifier_count * sizeof(StageIdentifier);
+	buffer.resize(sizeof(PipelineCacheHeader) + data_size);
+	uint8_t *w = buffer.ptrw() + sizeof(PipelineCacheHeader) + pipelines_cache.current_size;
 	{
 		RWLockRead lock(stage_identifiers_lock);
-		stage_identifier_count = stage_identifiers.size();
-		data_size += stage_identifier_count * sizeof(StageIdentifier);
-		buffer.resize(sizeof(PipelineCacheHeader) + data_size);
-		uint8_t *w = buffer.ptrw() + sizeof(PipelineCacheHeader) + pipelines_cache.current_size;
+		uint32_t left = stage_identifier_count;
 		for (const KeyValue<StageKey, StageIdentifier> &kv : stage_identifiers) {
+			if (left-- == 0) {
+				break;
+			}
 			memcpy(w, &kv.value, sizeof(StageIdentifier));
 			w += sizeof(StageIdentifier);
 		}
