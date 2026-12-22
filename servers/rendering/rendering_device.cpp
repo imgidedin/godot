@@ -8713,13 +8713,9 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		}
 		pipeline_cache_file_path += ".cache";
 
-		Vector<uint8_t> cache_data = _load_pipeline_cache();
-		pipeline_cache_enabled = driver->pipeline_cache_create(cache_data);
+		_add_read_only_pipeline_cache(); // (First: which file is the one of the user depends on it.)
+		pipeline_cache_enabled = driver->pipeline_cache_create(_load_pipeline_cache());
 		if (pipeline_cache_enabled) {
-			const Vector<uint8_t> read_only_data = _load_read_only_pipeline_cache();
-			if (!read_only_data.is_empty() && driver->pipeline_cache_add_read_only(read_only_data)) {
-				print_verbose(vformat("Read-only PSO cache (%.1f MiB)", read_only_data.size() / (1024.0f * 1024.0f)));
-			}
 			pipeline_cache_size = driver->pipeline_cache_query_size();
 			print_verbose(vformat("Startup PSO cache (%.1f MiB)", pipeline_cache_size / (1024.0f * 1024.0f)));
 		}
@@ -8754,18 +8750,27 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 
 // The pipelines that were compiled ahead for this same device and version of the driver (the only ones that can use
 // them), in a file like the one of the user: res://.godot/vulkan, next to res://.godot/shader_cache.
-Vector<uint8_t> RenderingDevice::_load_read_only_pipeline_cache() {
+void RenderingDevice::_add_read_only_pipeline_cache() {
 	Ref<FileAccess> f = FileAccess::open(String("res://.godot/vulkan").path_join(pipeline_cache_file_path.get_file()), FileAccess::READ);
 	if (f.is_null()) {
-		return Vector<uint8_t>();
+		return;
 	}
 	// (The start first: after an update of the driver, hundreds of megabytes aren't read for nothing.)
-	if (!driver->pipeline_cache_is_compatible(f->get_buffer(RDD::PIPELINE_CACHE_HEADER_MAX_SIZE))) {
+	const Vector<uint8_t> header = f->get_buffer(RDD::PIPELINE_CACHE_HEADER_MAX_SIZE);
+	if (!driver->pipeline_cache_is_compatible(header)) {
 		print_verbose("The read-only PSO cache of the project is of another device, or of another version of its driver: not used.");
-		return Vector<uint8_t>();
+		return;
 	}
 	f->seek(0);
-	return f->get_buffer(f->get_length());
+	if (!driver->pipeline_cache_add_read_only(f->get_buffer(f->get_length()))) {
+		return;
+	}
+	print_verbose(vformat("Read-only PSO cache (%.1f MiB)", f->get_length() / (1024.0f * 1024.0f)));
+
+	// What it lacks is saved in a file that goes only with it. The one of a session without it has everything, and what
+	// both have would be in memory twice. That one isn't emptied: another copy of the project in this machine, which has
+	// the same user directory, may be using it. ShaderCacheCleaner deletes the ones that nobody uses.
+	pipeline_cache_file_path = vformat("%s.%08x.cache", pipeline_cache_file_path.get_basename(), hash_murmur3_buffer(header.ptr(), header.size()));
 }
 
 void RenderingDevice::update_pipeline_cache(bool p_closing) {

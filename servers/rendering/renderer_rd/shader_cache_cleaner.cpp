@@ -136,7 +136,7 @@ void ShaderCacheCleaner::process() {
 				versions_listed.clear();
 				groups_in_use.clear();
 				state = STATE_DONE;
-				print_verbose(vformat("Shader cache: deleted %d old folders, %d files (%.1f MiB).", deleted_groups, deleted_files, deleted_bytes / (1024.0 * 1024.0)));
+				print_verbose(vformat("Shader cache: deleted %d old folders, %d files, %d pipeline caches (%.1f MiB).", deleted_groups, deleted_files, deleted_pipeline_caches, deleted_bytes / (1024.0 * 1024.0)));
 			}
 		} break;
 		case STATE_DONE: {
@@ -203,6 +203,37 @@ void ShaderCacheCleaner::_clean_group(const String &p_shader, const String &p_gr
 	}
 }
 
+void ShaderCacheCleaner::_clean_pipeline_caches() {
+	if (pipeline_cache_path.is_empty()) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_unix_time();
+	const String dir = pipeline_cache_path.get_base_dir();
+	for (const String &file : _get_files(dir)) {
+		// (What a session that crashed was saving ends in .tmp. The editor refreshes nothing: how old its cache is, its
+		// date doesn't tell.)
+		if (!file.begins_with("pipelines.") || !(file.ends_with(".cache") || file.ends_with(".tmp")) || file.contains(".editor.")) {
+			continue;
+		}
+		const String path = dir.path_join(file);
+		const uint64_t time = FileAccess::get_modified_time(path);
+		if (path == pipeline_cache_path) {
+			if (time + DAY < now) {
+				_refresh_modified_time(path);
+			}
+			continue;
+		}
+		if (time + replaced_days * DAY >= now) {
+			continue;
+		}
+		const uint64_t size = FileAccess::get_size(path);
+		if (DirAccess::remove_absolute(path) == OK) { // (Fails if another session deleted it, or has it open.)
+			deleted_pipeline_caches++;
+			deleted_bytes += size;
+		}
+	}
+}
+
 void ShaderCacheCleaner::_thread_func(void *p_self) {
 	ShaderCacheCleaner *self = static_cast<ShaderCacheCleaner *>(p_self);
 	for (const String &shader : _get_directories(self->user_dir)) {
@@ -218,11 +249,13 @@ void ShaderCacheCleaner::_thread_func(void *p_self) {
 			DirAccess::remove_absolute(self->user_dir.path_join(shader)); // (Fails if there is anything left in it.)
 		}
 	}
+	self->_clean_pipeline_caches();
 	self->thread_done.set();
 }
 
-ShaderCacheCleaner::ShaderCacheCleaner(const String &p_user_dir, uint32_t p_replaced_days) {
+ShaderCacheCleaner::ShaderCacheCleaner(const String &p_user_dir, const String &p_pipeline_cache_path, uint32_t p_replaced_days) {
 	user_dir = p_user_dir;
+	pipeline_cache_path = p_pipeline_cache_path;
 	replaced_days = p_replaced_days;
 	start_msec = OS::get_singleton()->get_ticks_msec();
 }

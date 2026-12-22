@@ -624,7 +624,7 @@ public:
 	// can use it. The first PIPELINE_CACHE_HEADER_MAX_SIZE bytes are enough.
 	static constexpr int PIPELINE_CACHE_HEADER_MAX_SIZE = 256;
 	virtual bool pipeline_cache_is_compatible(const Vector<uint8_t> &p_data) const { return false; }
-	// A second cache, after pipeline_cache_create(). It is only read: each pipeline is looked up in it first, and what
+	// A second cache, before pipeline_cache_create(). It is only read: each pipeline is looked up in it first, and what
 	// isn't there goes to the other one, which is the one that is saved. False if the driver can't use it.
 	virtual bool pipeline_cache_add_read_only(const Vector<uint8_t> &p_data) { return false; }
 	virtual void pipeline_cache_free() = 0;

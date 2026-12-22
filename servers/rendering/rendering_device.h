@@ -1237,7 +1237,7 @@ private:
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 
 	Vector<uint8_t> _load_pipeline_cache();
-	Vector<uint8_t> _load_read_only_pipeline_cache();
+	void _add_read_only_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);
 
 	struct ComputePipeline {
@@ -1967,6 +1967,7 @@ public:
 	String get_device_api_name() const;
 	String get_device_api_version() const;
 	String get_device_pipeline_cache_uuid() const;
+	String get_pipeline_cache_file_path() const { return pipeline_cache_file_path; } // Of the user. Empty without one.
 
 	DriverWorkarounds get_driver_workarounds() const;
 

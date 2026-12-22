@@ -6038,7 +6038,10 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 }
 
 bool RenderingDeviceDriverVulkan::pipeline_cache_add_read_only(const Vector<uint8_t> &p_data) {
-	ERR_FAIL_COND_V(pipelines_cache.vk_cache == VK_NULL_HANDLE || pipelines_cache.vk_read_only_cache != VK_NULL_HANDLE, false);
+	ERR_FAIL_COND_V(pipelines_cache.vk_read_only_cache != VK_NULL_HANDLE, false);
+	if (caching_instance_count) {
+		return false; // (pipeline_cache_create() says why.)
+	}
 	if (!shader_module_identifier_support) {
 		return false; // (Only with an identifier is looking a pipeline up sure not to compile it, into the wrong cache.)
 	}

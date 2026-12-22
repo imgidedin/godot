@@ -3365,7 +3365,7 @@
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/enable" type="bool" setter="" getter="" default="true">
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
-			The cache is saved in [code]user://vulkan[/code]. A file with the same name in [code]res://.godot/vulkan[/code] is another cache, that the project only reads: the pipelines that are there aren't compiled, nor saved again in the cache of the user. It only works with the same GPU and the same version of the driver that made it, and is ignored with any other.
+			The cache is saved in [code]user://vulkan[/code]. A file with the same name in [code]res://.godot/vulkan[/code] is another cache, that the project only reads: the pipelines that are there aren't compiled, and the ones it lacks are saved in a file of their own in [code]user://vulkan[/code], that goes only with it. It only works with the same GPU and the same version of the driver that made it, and is ignored with any other.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
 		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="0">
@@ -3444,7 +3444,7 @@
 			Enable the shader cache, which stores compiled shaders to disk to prevent stuttering from shader compilation the next time the shader is needed.
 		</member>
 		<member name="rendering/shader_compiler/shader_cache/max_unused_days" type="int" setter="" getter="" default="0">
-			If greater than [code]0[/code], the project deletes from [code]user://shader_cache[/code] the compiled shaders that are no longer used, once per session, in the background, one minute after it starts. An engine whose built-in shaders changed keeps its compiled shaders in other folders and never reads the previous ones again: those folders are deleted after this many days without a session that uses them. Folders of shaders that the session doesn't know are deleted after the same time, but never before 30 days.
+			If greater than [code]0[/code], the project deletes from [code]user://shader_cache[/code] the compiled shaders that are no longer used, once per session, in the background, one minute after it starts. An engine whose built-in shaders changed keeps its compiled shaders in other folders and never reads the previous ones again: those folders are deleted after this many days without a session that uses them. Folders of shaders that the session doesn't know are deleted after the same time, but never before 30 days. The pipeline caches in [code]user://vulkan[/code] that no session has used for this many days are deleted too (see [member rendering/rendering_device/pipeline_cache/enable]).
 			The cache of the shaders in use isn't touched. The editor never deletes anything.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
 		</member>

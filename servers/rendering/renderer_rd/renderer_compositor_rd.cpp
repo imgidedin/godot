@@ -368,7 +368,7 @@ RendererCompositorRD::RendererCompositorRD() {
 		// (Not in the editor: its shader cache is in the directory of the project, and other tools also write there.)
 		const uint32_t unused_days = GLOBAL_GET("rendering/shader_compiler/shader_cache/max_unused_days");
 		if (unused_days > 0 && !Engine::get_singleton()->is_editor_hint() && !ShaderRD::get_shader_cache_user_dir().is_empty()) {
-			shader_cache_cleaner = memnew(ShaderCacheCleaner(ShaderRD::get_shader_cache_user_dir(), unused_days));
+			shader_cache_cleaner = memnew(ShaderCacheCleaner(ShaderRD::get_shader_cache_user_dir(), RD::get_singleton()->get_pipeline_cache_file_path(), unused_days));
 		}
 	}
 

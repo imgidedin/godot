@@ -46,10 +46,12 @@ class ShaderRD;
 // What goes away, once per session, in the background:
 //  - a replaced group (this engine keeps the same shader in another folder) that no session has used for a while;
 //  - any other group that this engine doesn't know (a shader that it doesn't have, or that this session didn't
-//    create), after a longer while.
+//    create), after a longer while;
+//  - next to them, a pipeline cache (user://vulkan) that no session has used for as long as a replaced group. There is
+//    one for each read-only cache that the project has had (RenderingDevice::_add_read_only_pipeline_cache()).
 //
-// The last use of a group is the newest modification time in it: the sessions refresh it in the groups they use. In a
-// group in use nothing is deleted: which of its shaders are old can't be told from here.
+// The last use of a group is the newest modification time in it: the sessions refresh it in the groups they use, and
+// in their pipeline cache. In a group in use nothing is deleted: which of its shaders are old can't be told from here.
 class ShaderCacheCleaner {
 	enum State {
 		STATE_WAITING,
@@ -66,6 +68,7 @@ class ShaderCacheCleaner {
 
 	State state = STATE_WAITING;
 	String user_dir;
+	String pipeline_cache_path; // Of this session.
 	uint64_t replaced_days = 0;
 	uint64_t start_msec = 0;
 
@@ -78,6 +81,7 @@ class ShaderCacheCleaner {
 	uint32_t files_until_pause = PAUSE_EVERY;
 	uint32_t deleted_groups = 0;
 	uint32_t deleted_files = 0;
+	uint32_t deleted_pipeline_caches = 0;
 	uint64_t deleted_bytes = 0;
 
 	bool _list_next_shader(); // False: all of them are in groups_in_use.
@@ -85,12 +89,13 @@ class ShaderCacheCleaner {
 
 	static void _thread_func(void *p_self);
 	void _clean_group(const String &p_shader, const String &p_group);
+	void _clean_pipeline_caches();
 	bool _pause_if_needed(); // False: the engine is closing.
 
 public:
 	void process(); // Every frame, by the rendering thread.
 
 	// p_replaced_days: how many days without use a replaced group is kept.
-	ShaderCacheCleaner(const String &p_user_dir, uint32_t p_replaced_days);
+	ShaderCacheCleaner(const String &p_user_dir, const String &p_pipeline_cache_path, uint32_t p_replaced_days);
 	~ShaderCacheCleaner();
 };
