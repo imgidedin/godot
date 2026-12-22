@@ -2156,9 +2156,6 @@ void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance)
 }
 
 void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
-	// For later tight culling, the light culler needs to know the details of the directional light.
-	light_culler->prepare_directional_light(p_instance, p_shadow_index);
-
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
 	Transform3D light_transform = p_instance->transform;
@@ -2198,6 +2195,30 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 	distances[splits] = max_distance;
 
+	const real_t aspect = p_cam_projection.get_aspect();
+	const real_t fov = p_cam_projection.get_fov(); // (the horizontal one)
+
+	// The size of a split's box, and of its texel, comes from the light and from nothing else: half of it is the
+	// split's distance. What follows the lens is how far the split reaches: to the end of the longest slice that fits
+	// in the sphere the box is about (the smallest one, below, of a slice that starts at the camera). Sized by the lens,
+	// the box took its texels elsewhere, and every edge with them, at each step of a zoom. And what is as big on the
+	// screen gets the same shadow: a lens that sees half as wide has the same texels twice as far.
+	real_t box_radius[4] = {};
+	if (!p_cam_orthogonal) {
+		const real_t half_diagonal = Math::tan(Math::deg_to_rad(fov * 0.5)) * Vector2(1.0, 1.0 / aspect).length();
+		const real_t reach = half_diagonal < 1.0 ? 2.0 / (1.0 + half_diagonal * half_diagonal) : 1.0 / half_diagonal;
+		for (int i = 0; i < splits; i++) {
+			box_radius[i] = distances[i + 1];
+			distances[i + 1] = MIN(distances[i + 1] * reach, max_distance);
+		}
+		// The shadow still goes as far as the light says: when the lens is too wide for the last box to, that box grows.
+		box_radius[splits - 1] = MAX(max_distance, max_distance / reach);
+		distances[splits] = max_distance;
+	}
+
+	// For later tight culling, the light culler needs to know the details of the directional light.
+	light_culler->prepare_directional_light(p_instance, p_shadow_index, distances);
+
 	real_t texture_size = RSG::light_storage->get_directional_light_shadow_size(light->instance);
 
 	bool overlap = RSG::light_storage->light_directional_get_blend_splits(p_instance->base);
@@ -2233,22 +2254,19 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		// setup a camera matrix for that range!
 		Projection camera_matrix;
 
-		real_t aspect = p_cam_projection.get_aspect();
-
 		if (p_cam_orthogonal) {
 			Vector2 vp_he = p_cam_projection.get_viewport_half_extents();
 
 			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], false);
 		} else {
-			real_t fov = p_cam_projection.get_fov(); //this is actually yfov, because set aspect tries to keep it
 			camera_matrix.set_perspective(fov, aspect, distances[(i == 0 || !overlap) ? i : i - 1], distances[i + 1], true);
 		}
 
 		//obtain the frustum endpoints
 
 		Vector3 endpoints[8]; // frustum plane endpoints
-		// In the camera's space first: there the size of the slice, and with it the size of the texel, is the
-		// same to the last bit wherever the camera is and looks (see DirectionalShadowGrids).
+		// In the camera's space first: there the size of an orthogonal view's slice, and with it the size of the
+		// texel, is the same to the last bit wherever the camera is and looks (see DirectionalShadowGrids).
 		Vector3 local_endpoints[8];
 		bool res = camera_matrix.get_endpoints(Transform3D(), local_endpoints);
 		ERR_CONTINUE(!res);
@@ -2357,11 +2375,12 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		const Vector3 &near_corner = local_endpoints[4];
 		center.z = MAX((far_corner.length_squared() - near_corner.length_squared()) / (2.0 * (far_corner.z - near_corner.z)), far_corner.z);
 
-		for (int j = 0; j < 8; j++) {
-			real_t d = center.distance_to(local_endpoints[j]);
-			if (d > radius) {
-				radius = d;
+		if (p_cam_orthogonal) {
+			for (int j = 0; j < 8; j++) {
+				radius = MAX(radius, center.distance_to(local_endpoints[j]));
 			}
+		} else {
+			radius = box_radius[i]; // (the sphere about this center that holds the slice is no bigger)
 		}
 		center = p_cam_transform.xform(center);
 
@@ -2401,9 +2420,6 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 				radius *= 1.0 + cache_margin; // room for the camera to move and turn while it is kept
 			}
 			radius *= texture_size / (texture_size - 2.0); //add a texel by each side
-			// Up to the next step of a ladder, 1% apart: a lens that changes less than that (the zoom of a hit dying
-			// away) keeps the size of the texel, and with it the grid, instead of laying every edge again in each frame.
-			radius = Math::pow(real_t(2.0), Math::ceil(Math::log2(radius) * 64) / 64);
 
 			z_min_cam = z_vec.dot(center) - radius;
 
@@ -2414,18 +2430,17 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			// (its jaggies do not move with the camera), at the cost of some wasted resolution. The cells are
 			// counted from the grid's pivot (see DirectionalShadowGrids).
 			const real_t unit = half_size * 4.0 / texture_size;
-			DirectionalShadowGrids::Grid &grid = grids.split[i];
+			Vector3 &pivot = grids.pivots[i];
 			// Near its pivot no edge jumps; a slice far from it is the first one, or a cut to another place, and no
 			// edge of before is in view. (Written so that a pivot that is not finite, left by a camera that was
 			// nowhere for a frame, counts as far: it would stay so forever.)
-			if (grid.unit != unit || !(center.distance_squared_to(grid.pivot) < radius * radius * 4.0)) {
-				grid.unit = unit;
-				grid.pivot = center;
+			if (!(center.distance_squared_to(pivot) < radius * radius * 4.0)) {
+				pivot = center;
 			}
-			Vector3 to_center = center - grid.pivot;
-			box_center = grid.pivot + (x_vec * (Math::round(x_vec.dot(to_center) / unit) * unit) + y_vec * (Math::round(y_vec.dot(to_center) / unit) * unit) + z_vec * z_vec.dot(to_center));
+			Vector3 to_center = center - pivot;
+			box_center = pivot + (x_vec * (Math::round(x_vec.dot(to_center) / unit) * unit) + y_vec * (Math::round(y_vec.dot(to_center) / unit) * unit) + z_vec * z_vec.dot(to_center));
 			if (to_center.length_squared() > radius * radius * 0.25) {
-				grid.pivot = box_center;
+				pivot = box_center;
 			}
 
 			x_max_cam = x_vec.dot(box_center) + half_size;

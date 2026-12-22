@@ -72,7 +72,7 @@ String RenderingLightCuller::Data::plane_bitfield_to_string(unsigned int BF) {
 }
 #endif
 
-void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id) {
+void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, const real_t *p_split_distances) {
 	//data.directional_light = p_instance;
 	// Something is probably going wrong, we shouldn't have this many directional lights...
 	ERR_FAIL_COND(p_directional_light_id > 512);
@@ -83,10 +83,10 @@ void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::In
 		data.directional_cull_planes.resize(p_directional_light_id + 1);
 	}
 
-	_prepare_light(*p_instance, p_directional_light_id);
+	_prepare_light(*p_instance, p_directional_light_id, p_split_distances);
 }
 
-bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id) {
+bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id, const real_t *p_split_distances) {
 	if (!data.is_active()) {
 		return true;
 	}
@@ -111,7 +111,6 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 		case RSE::LIGHT_DIRECTIONAL:
 			lsource.type = LightSource::ST_DIRECTIONAL;
 
-			lsource.range = RSG::light_storage->light_get_param(p_instance.base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
 			switch (RSG::light_storage->light_directional_get_shadow_mode(p_instance.base)) {
 				case RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL:
 					lsource.cascade_count = 1;
@@ -126,9 +125,6 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 					ERR_FAIL_V_MSG(false, "Only directional lights with 1, 2, or 4 shadow cascades are supported.");
 					break;
 			}
-			lsource.cascade_splits[0] = RSG::light_storage->light_get_param(p_instance.base, RSE::LIGHT_PARAM_SHADOW_SPLIT_1_OFFSET);
-			lsource.cascade_splits[1] = RSG::light_storage->light_get_param(p_instance.base, RSE::LIGHT_PARAM_SHADOW_SPLIT_2_OFFSET);
-			lsource.cascade_splits[2] = RSG::light_storage->light_get_param(p_instance.base, RSE::LIGHT_PARAM_SHADOW_SPLIT_3_OFFSET);
 			lsource.blend_splits = RSG::light_storage->light_directional_get_blend_splits(p_instance.base);
 			break;
 	}
@@ -146,34 +142,18 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 		int used_planes = 1 + lsource.cascade_count; // 2 for ortho (near+far), 3 for pssm2 (near+mid+far), 5 for pssm4 (near+3mids+far).
 		Plane boundary_planes[5];
 		{
-			constexpr const int MAX_PLANES = 5;
-			// Orthogonal cameras have fixed max shadow distance, determined by the camera far plane.
-			// That must be accounted for, or else GH-120457 happens.
-			// For perspective cameras, shadow far must also never be further than the camera far plane (otherwise things break).
-			float camera_far = data.camera_projection.get_z_far();
-			float shadow_far = data.camera_projection.is_orthogonal() ? camera_far : MIN(lsource.range, camera_far);
-			real_t plane_distances[MAX_PLANES] = {
-				data.camera_projection.get_z_near(),
-				lsource.cascade_splits[0] * shadow_far,
-				lsource.cascade_splits[1] * shadow_far,
-				lsource.cascade_splits[2] * shadow_far,
-				shadow_far,
-			};
-			// If not 4 cascades, replace last used cascade plane distance with max shadow range (shadow far plane distance).
-			plane_distances[used_planes - 1] = shadow_far;
 #ifdef LIGHT_CULLER_DEBUG_LOGGING
 			if (is_logging()) {
-				print_line("cascade split planes (first " + itos(used_planes) + " used): " +
-						String(Variant(plane_distances[0])) + "m, " +
-						String(Variant(plane_distances[1])) + "m, " +
-						String(Variant(plane_distances[2])) + "m, " +
-						String(Variant(plane_distances[3])) + "m, " +
-						String(Variant(plane_distances[4])) + "m");
+				String distances;
+				for (int i = 0; i < used_planes; i++) {
+					distances += String(Variant(p_split_distances[i])) + "m ";
+				}
+				print_line("cascade split planes: " + distances);
 			}
 #endif
 			Vector3 camera_normal = data.camera_transform.basis.xform(Vector3(0, 0, 1)).normalized();
 			for (int i = 0; i < used_planes; i++) {
-				real_t plane_distance = plane_distances[i];
+				real_t plane_distance = p_split_distances[i];
 
 				//Plane compute
 				boundary_planes[i] = Plane(

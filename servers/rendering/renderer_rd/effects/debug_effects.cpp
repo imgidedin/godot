@@ -212,24 +212,11 @@ void DebugEffects::draw_shadow_frustum(RID p_light, const Projection &p_cam_proj
 	} else {
 		fov = p_cam_projection.get_fov(); //this is actually yfov, because set aspect tries to keep it
 	}
-	real_t min_distance = p_cam_projection.get_z_near();
-	real_t max_distance = p_cam_projection.get_z_far();
-	real_t shadow_max = RSG::light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_MAX_DISTANCE);
-	if (shadow_max > 0 && !is_orthogonal) {
-		max_distance = MIN(shadow_max, max_distance);
-	}
-
-	// Make sure we've not got bad info coming in.
-	max_distance = MAX(max_distance, min_distance + 0.001);
-	min_distance = MIN(min_distance, max_distance);
-	real_t range = max_distance - min_distance;
-
 	real_t distances[5];
-	distances[0] = min_distance;
+	distances[0] = p_cam_projection.get_z_near();
 	for (int i = 0; i < splits; i++) {
-		distances[i + 1] = min_distance + RSG::light_storage->light_get_param(base, RSE::LightParam(RSE::LIGHT_PARAM_SHADOW_SPLIT_1_OFFSET + i)) * range;
-	};
-	distances[splits] = max_distance;
+		distances[i + 1] = light_storage->light_instance_get_directional_shadow_split(p_light, i);
+	}
 
 	Color colors[4] = {
 		Color(1.0, 0.0, 0.0, 0.1),

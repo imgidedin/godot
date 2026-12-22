@@ -86,7 +86,6 @@ private:
 			angle = 0.0f;
 			range = FLT_MAX;
 			cascade_count = 0;
-			cascade_splits[0] = cascade_splits[1] = cascade_splits[2] = 0;
 			blend_splits = false;
 		}
 
@@ -102,7 +101,6 @@ private:
 		Vector2 area_size; // For area light.
 
 		int cascade_count;
-		float cascade_splits[3]; // Max 4 cascades, which only has 3 splits.
 		bool blend_splits;
 	};
 
@@ -160,7 +158,8 @@ public:
 
 	// Directional lights are prepared in advance, and can be culled multithreaded chopping and changing between
 	// different directional_light_id.
-	void prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id);
+	// `p_split_distances`: from the camera, where the first cascade begins and where each one ends.
+	void prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, const real_t *p_split_distances);
 
 	// Return false if the instance is to be culled.
 	bool cull_directional_light(const RendererSceneCull::InstanceBounds &p_bound, int32_t p_directional_light_id, int32_t p_cascade);
@@ -183,7 +182,7 @@ private:
 		LightCullPlanes planes[4]; // One set of cull planes per cascade
 	};
 
-	bool _prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id = -1);
+	bool _prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id = -1, const real_t *p_split_distances = nullptr);
 
 	// Avoid adding extra culling planes derived from near colinear triangles.
 	// The normals derived from these will be inaccurate, and can lead to false

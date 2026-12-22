@@ -741,10 +741,13 @@ public:
 	// Each viewport has its own: a second camera that draws the same light would take the grids to where it is,
 	// and every edge the first one sees would be sampled again at other points when it draws next.
 	struct DirectionalShadowGrids {
-		struct Grid {
-			real_t unit = 0; // the size of the cell it was placed for: another size is another lens
-			Vector3 pivot;
-		} split[4];
+		Vector3 pivots[4]; // of each split
+
+		DirectionalShadowGrids() {
+			for (Vector3 &pivot : pivots) {
+				pivot = Vector3(Math::INF, Math::INF, Math::INF); // (none yet: far from any slice)
+			}
+		}
 	};
 
 	struct InstanceLightData : public InstanceBaseData {
