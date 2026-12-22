@@ -636,7 +636,7 @@ void AnimationMixer::_create_track_num_to_track_cache_for_animation(const Ref<An
 		// Since multiple AnimationLibraries can share the same Animation, it is possible that the cache is already created.
 		return;
 	}
-	LocalVector<TrackCache *> &track_num_to_track_cache = animation_track_num_to_track_cache.insert_new(p_animation, LocalVector<TrackCache *>())->value;
+	LocalVector<TrackCache *> &track_num_to_track_cache = animation_track_num_to_track_cache.insert_new(p_animation, AnimationTrackCaches())->value.by_track;
 	const LocalVector<Animation::Track *> &tracks = p_animation->get_tracks();
 
 	track_num_to_track_cache.resize(tracks.size());
@@ -1006,6 +1006,7 @@ bool AnimationMixer::_update_caches() {
 	track_count = idx;
 
 	blend_is_local = true;
+	has_audio_tracks = false;
 	for (const KeyValue<Animation::TrackCacheID, TrackCache *> &K : track_cache) {
 		switch (K.value->type) {
 			case Animation::TYPE_POSITION_3D:
@@ -1014,6 +1015,10 @@ bool AnimationMixer::_update_caches() {
 			case Animation::TYPE_BLEND_SHAPE:
 			case Animation::TYPE_VALUE:
 			case Animation::TYPE_BEZIER:
+				break;
+			case Animation::TYPE_AUDIO:
+				has_audio_tracks = true;
+				blend_is_local = false;
 				break;
 			default:
 				blend_is_local = false;
@@ -1228,11 +1233,14 @@ void AnimationMixer::_blend_calc_total_weight() {
 		if (Math::is_zero_approx(weight)) {
 			continue;
 		}
-		Span<real_t> track_weights = ai.playback_info.track_weights != nullptr ? *ai.playback_info.track_weights : Span<real_t>();
+		if (ai.playback_info.track_weights != nullptr && ai.playback_info.track_weights->all_zero) {
+			continue; // Adds nothing to any track.
+		}
+		Span<real_t> track_weights = ai.playback_info.track_weights != nullptr ? ai.playback_info.track_weights->weights : Span<real_t>();
 
-		LocalVector<TrackCache *> *t_cache = animation_track_num_to_track_cache.getptr(a);
+		AnimationTrackCaches *t_cache = animation_track_num_to_track_cache.getptr(a);
 		ERR_CONTINUE_EDMSG(!t_cache, "No animation in cache.");
-		LocalVector<TrackCache *> &track_num_to_track_cache = *t_cache;
+		LocalVector<TrackCache *> &track_num_to_track_cache = t_cache->by_track;
 
 		uint64_t pass_id = ++animation_instance_weight_pass_counter;
 		// Handle wrap (slower but rare).
@@ -1302,9 +1310,16 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 #ifndef _3D_DISABLED
 		bool calc_root = !seeked || is_external_seeking;
 #endif // _3D_DISABLED
-		LocalVector<TrackCache *> *t_cache = animation_track_num_to_track_cache.getptr(a);
+		AnimationTrackCaches *t_cache = animation_track_num_to_track_cache.getptr(a);
 		ERR_CONTINUE_EDMSG(!t_cache, "No animation in cache.");
-		LocalVector<TrackCache *> &track_num_to_track_cache = *t_cache;
+		LocalVector<TrackCache *> &track_num_to_track_cache = t_cache->by_track;
+
+		// Without weight, all a visit does is to mark the root motion track, once, and to watch the audio.
+		const bool mark_root_motion = !t_cache->root_motion_marked;
+		if (!mark_root_motion && !has_audio_tracks && ai.playback_info.track_weights != nullptr && ai.playback_info.track_weights->all_zero) {
+			continue;
+		}
+		t_cache->root_motion_marked = true;
 
 		const LocalVector<Animation::Track *> &tracks = a->get_tracks();
 		Animation::Track *const *tracks_ptr = tracks.ptr();
@@ -1319,10 +1334,13 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 			if (track == nullptr) {
 				continue; // No path, but avoid error spamming.
 			}
+			if (mark_root_motion) {
+				track->root_motion = root_motion_track == animation_track->path;
+			}
 			int blend_idx = track->blend_idx;
 			ERR_CONTINUE(blend_idx < 0 || blend_idx >= track_count);
 			real_t blend;
-			Span<real_t> track_weights = ai.playback_info.track_weights != nullptr ? *ai.playback_info.track_weights : Span<real_t>();
+			Span<real_t> track_weights = ai.playback_info.track_weights != nullptr ? ai.playback_info.track_weights->weights : Span<real_t>();
 			if (!track_weights.is_empty() && blend_idx < static_cast<int>(track_weights.size())) {
 				blend = track_weights[blend_idx] * weight;
 			} else {
@@ -1338,7 +1356,6 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 				blend = blend / track->total_weight;
 			}
 			Animation::TrackType ttype = animation_track->type;
-			track->root_motion = root_motion_track == animation_track->path;
 			switch (ttype) {
 				case Animation::TYPE_POSITION_3D: {
 #ifndef _3D_DISABLED
@@ -2271,6 +2288,9 @@ void AnimationMixer::clear_caches() {
 
 void AnimationMixer::set_root_motion_track(const NodePath &p_track) {
 	root_motion_track = p_track;
+	for (KeyValue<Ref<Animation>, AnimationTrackCaches> &K : animation_track_num_to_track_cache) {
+		K.value.root_motion_marked = false;
+	}
 	notify_property_list_changed();
 }
 

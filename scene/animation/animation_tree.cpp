@@ -169,19 +169,40 @@ AnimationNode::NodeTimeInfo AnimationNode::blend_node(ProcessState &p_process_st
 }
 
 AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_state, AnimationNodeInstance &p_instance, AnimationNodeInstance &p_other, AnimationMixer::PlaybackInfo p_playback_info, FilterAction p_filter, bool p_sync, bool p_test_only, real_t *r_activity) {
-	int blend_count = p_instance.track_weights.size();
+	int blend_count = p_instance.track_weights.weights.size();
+	AnimationMixer::TrackWeights &other_weights = p_other.track_weights;
 
-	if ((int64_t)p_other.track_weights.size() != blend_count) {
-		p_other.track_weights.resize(blend_count);
+	if ((int64_t)other_weights.weights.size() != blend_count) {
+		other_weights.weights.resize(blend_count);
+		other_weights.all_zero = false;
 	}
 
-	real_t *blendw = p_other.track_weights.ptr();
-	const real_t *blendr = p_instance.track_weights.ptr();
+	real_t *blendw = other_weights.weights.ptr();
+	const real_t *blendr = p_instance.track_weights.weights.ptr();
+
+	const bool filtering = has_filter() && is_filter_enabled() && p_filter != FILTER_IGNORE;
+	if (filtering) {
+		_update_filter_cache(p_process_state, p_instance); // Even without weight: the track map is only new in one pass.
+	}
+
+	// A branch without weight on any track is walked like the others, so that its time, its requests and its
+	// signals go on, but nothing is done per track in it, here, further down or when blending.
+	bool all_zero = p_instance.track_weights.all_zero || p_playback_info.weight == 0;
+	if (filtering) {
+		if (p_filter == FILTER_STOP) {
+			all_zero = false; // The filtered tracks stay at one, whatever the weight.
+		} else if (p_filter == FILTER_BLEND) {
+			all_zero = p_instance.track_weights.all_zero; // The tracks out of the filter pass whatever the weight.
+		}
+	}
 
 	bool any_valid = false;
 
-	if (has_filter() && is_filter_enabled() && p_filter != FILTER_IGNORE) {
-		_update_filter_cache(p_process_state, p_instance);
+	if (all_zero) {
+		if (!other_weights.all_zero) {
+			memset(blendw, 0, sizeof(real_t) * blend_count);
+		}
+	} else if (filtering) {
 		// All to zero by default.
 		memset(blendw, 0, sizeof(real_t) * blend_count);
 
@@ -248,11 +269,22 @@ AnimationNode::NodeTimeInfo AnimationNode::_blend_node(ProcessState &p_process_s
 		}
 	}
 
+	if (!all_zero && !any_valid) {
+		// Such as when the filter only lets through tracks that already came without weight.
+		all_zero = true;
+		for (int i = 0; i < blend_count && all_zero; i++) {
+			all_zero = blendw[i] == 0;
+		}
+	}
+	other_weights.all_zero = all_zero;
+
 	if (r_activity) {
 		*r_activity = 0;
 #ifdef ENABLE_ACTIVITY_TRACKING
-		for (int i = 0; i < blend_count; i++) {
-			*r_activity = MAX(*r_activity, Math::abs(blendw[i]));
+		if (!all_zero) {
+			for (int i = 0; i < blend_count; i++) {
+				*r_activity = MAX(*r_activity, Math::abs(blendw[i]));
+			}
 		}
 #endif
 	}
@@ -691,11 +723,12 @@ bool AnimationTree::_blend_pre_process(double p_delta, int p_track_count, const 
 		last_track_map_version = track_map_version;
 
 		// Init node state for root AnimationNode.
-		instance.track_weights.resize(p_track_count);
-		real_t *src_blendsw = instance.track_weights.ptr();
+		instance.track_weights.weights.resize(p_track_count);
+		real_t *src_blendsw = instance.track_weights.weights.ptr();
 		for (int i = 0; i < p_track_count; i++) {
 			src_blendsw[i] = 1.0; // By default all go to 1 for the root input.
 		}
+		instance.track_weights.all_zero = false;
 		instance.blended = true;
 		instance.path = SNAME(Animation::PARAMETERS_BASE_PATH.ascii().get_data());
 	}

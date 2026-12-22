@@ -81,6 +81,12 @@ public:
 		uint64_t last_update = 0;
 	};
 
+	// The weight of each track (by TrackCache::blend_idx) in what a node of an AnimationTree plays.
+	struct TrackWeights {
+		LocalVector<real_t> weights;
+		bool all_zero = false; // Every weight is exactly zero: there is nothing to do per track.
+	};
+
 	struct PlaybackInfo {
 		double time = 0.0;
 		double delta = 0.0;
@@ -90,7 +96,7 @@ public:
 		bool is_external_seeking = false;
 		Animation::LoopedFlag looped_flag = Animation::LOOPED_FLAG_NONE;
 		real_t weight = 0.0;
-		LocalVector<real_t> *track_weights = nullptr;
+		const TrackWeights *track_weights = nullptr; // Read when the tracks are blended, not when this is made.
 	};
 
 	struct AnimationInstance {
@@ -144,6 +150,8 @@ protected:
 	// Set by _update_caches; advance_batch, which also requires no script _post_process_key_value (checked
 	// at each batch: a script can be set at any time), blends such mixers on worker threads.
 	bool blend_is_local = false;
+	// An audio track is watched even without weight, for the end of its streams. Set by _update_caches.
+	bool has_audio_tracks = false;
 	uint64_t setup_pass = 1;
 
 	struct TrackCache {
@@ -327,7 +335,11 @@ protected:
 	};
 	LocalVector<MotionScale> motion_scales;
 	AHashMap<Animation::TrackCacheID, TrackCache *, HashHasher> track_cache;
-	AHashMap<Ref<Animation>, LocalVector<TrackCache *>> animation_track_num_to_track_cache;
+	struct AnimationTrackCaches {
+		LocalVector<TrackCache *> by_track; // nullptr for a track without a target.
+		bool root_motion_marked = false; // TrackCache::root_motion is set in all of them.
+	};
+	AHashMap<Ref<Animation>, AnimationTrackCaches> animation_track_num_to_track_cache;
 	HashSet<TrackCache *> playing_caches;
 	Vector<Node *> playing_audio_stream_players;
 
