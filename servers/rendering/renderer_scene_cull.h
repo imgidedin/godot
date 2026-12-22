@@ -782,8 +782,10 @@ public:
 
 		// directional: the kept splits (DirectionalLight3D.set_split_cache)
 		DirectionalCascadeCache cascade_cache[4];
+		RID cascade_cache_viewport; // the view they are of
+		uint64_t cascade_cache_frame = 0; // when it was drawn last
 		uint32_t cascade_turn = 0; // which kept split is redrawn this frame
-		uint64_t cascade_cache_generation = 0; // the atlas drawing they were in (directional_shadow_generation)
+		uint64_t cascade_cache_generation = 0; // the drawing they were in (directional_shadow_generation)
 		int cascade_cache_layout = -1; // splits, this light's place and the number of lights: where in the atlas
 		real_t cascade_cache_texture = 0;
 		uint32_t cascade_cache_atlas = 0; // the atlas version they were drawn in
@@ -1098,15 +1100,15 @@ public:
 
 	RendererSceneRender::RenderShadowData render_shadow_data[MAX_UPDATE_SHADOWS];
 	uint32_t max_shadows_used = 0;
-	// Counts the drawings of the directional shadow atlas. A kept split is only reused if nothing else
-	// (another viewport) drew the atlas since its light did.
+	// Counts the drawings that use the atlas of the kept splits. One is only reused if no other drawing (another
+	// viewport, with other lights) used it since its light did.
 	uint64_t directional_shadow_generation = 0;
 	int directional_shadow_lights = 0; // lights with directional shadow in this drawing
 	// Kept splits whose still image has a caster that has moved since (bit shadow index * 4 + split):
 	// they are drawn again on the next frame instead of reused. The shadow index is the light's place in
-	// the list of one drawing (one viewport), so this assumes one viewport drawing the directional
-	// shadow: with two, a bit can be taken by the other's light at that index. That is still safe, since
-	// a kept split is only reused if no other drawing used the atlas since (cascade_cache_generation),
+	// the list of one drawing (one viewport), so this assumes one viewport keeping splits: with two, each
+	// for a light of its own, a bit can be taken by the other's light at that index. That is still safe, since
+	// a kept split is only reused if no other drawing used the kept atlas since (cascade_cache_generation),
 	// but then the still images are not kept at all.
 	uint32_t kept_shadow_moved = 0;
 	// Frames a caster must stand still before it goes into a kept split's still image. Until then it is
@@ -1221,6 +1223,7 @@ public:
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; // the splits and, while close_weight is not 0, the first one in its small box
 			uint32_t cascade_count;
 			real_t close_weight; // how much that one counts against the first split
+			bool keeps_splits = false; // this drawing is of the view that keeps this light's splits (set_split_cache)
 
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 

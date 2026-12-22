@@ -2299,19 +2299,33 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 	// Kept splits (DirectionalLight3D.set_split_cache): from split `cache_from` on, one is drawn per frame,
 	// in turn, and the others are reused while they still cover the camera's slice. They are only good
-	// while the atlas holds what this light drew last (no other drawing since) in the same place.
+	// while the kept atlas holds what this light drew last (no other drawing into it since) in the same place.
+	// They are of one view, the last one drawn in the frame, which is the window (the viewports in it are drawn before):
+	// the kept atlas has room for one still image of each split. Another view of the same light (the image in a mirror,
+	// besides the game's own) draws all of its splits, each with the casters it sees: taking turns in the atlas, the two
+	// would draw every still image, with all the casters in its box, every frame. So a view leaves them to the one that
+	// has them and may still be drawn in this frame, and takes them from one drawn before it, or not drawn anymore. The
+	// faces of a reflection probe (no viewport) never keep any.
 	int cache_from = RSG::light_storage->light_directional_get_split_cache_from(p_instance->base);
 	real_t cache_margin = RSG::light_storage->light_directional_get_split_cache_margin(p_instance->base);
 	bool use_cache = cache_from > 0 && cache_from < splits;
-	int layout = splits * 100 + p_shadow_index * 10 + directional_shadow_lights;
-	if (!use_cache || light->cascade_cache_generation != directional_shadow_generation || light->cascade_cache_layout != layout || light->cascade_cache_texture != texture_size || light->cascade_cache_atlas != RSG::light_storage->directional_shadow_get_version()) {
-		for (int i = 0; i < 4; i++) {
-			light->cascade_cache[i].valid = false;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (use_cache && (p_viewport.is_null() || (light->cascade_cache_viewport != p_viewport && light->cascade_cache_frame + 1 == frame))) {
+		use_cache = false; // (those of the view that keeps them stay as they are)
+	} else {
+		const int layout = splits * 100 + p_shadow_index * 10 + directional_shadow_lights;
+		if (!use_cache || light->cascade_cache_viewport != p_viewport || light->cascade_cache_generation != directional_shadow_generation || light->cascade_cache_layout != layout || light->cascade_cache_texture != texture_size || light->cascade_cache_atlas != RSG::light_storage->directional_shadow_get_version()) {
+			for (int i = 0; i < 4; i++) {
+				light->cascade_cache[i].valid = false;
+			}
 		}
+		light->cascade_cache_viewport = p_viewport;
+		light->cascade_cache_frame = frame;
+		light->cascade_cache_layout = layout;
+		light->cascade_cache_texture = texture_size;
+		light->cascade_cache_atlas = RSG::light_storage->directional_shadow_get_version();
 	}
-	light->cascade_cache_layout = layout;
-	light->cascade_cache_texture = texture_size;
-	light->cascade_cache_atlas = RSG::light_storage->directional_shadow_get_version();
+	cull.shadows[p_shadow_index].keeps_splits = use_cache;
 	DirectionalShadowGrids &grids = light->shadow_grids[p_viewport];
 	int turn = use_cache ? cache_from + int(light->cascade_turn++ % uint32_t(MAX(splits - cache_from, 2))) : -1; // (one kept split alone: every other frame)
 
@@ -3753,12 +3767,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 				}
 			}
 		}
-		// this drawing of the directional atlas: the kept splits of these lights are in it, and those of
-		// any other drawing (another viewport) are not anymore
-		if (cull.shadow_count > 0) {
+		// If this drawing used the kept atlas, the still images of the lights that keep their splits in it are there, and
+		// those of any other drawing are not anymore: with other lights, the splits have other places. One that did not (a
+		// view besides the one that keeps the splits) left it as it was.
+		bool used_kept_atlas = false;
+		for (uint32_t i = 0; i < cull.shadow_count; i++) {
+			used_kept_atlas = used_kept_atlas || cull.shadows[i].keeps_splits || cull.shadows[i].close_weight > 0.0;
+		}
+		if (used_kept_atlas) {
 			directional_shadow_generation++;
 			for (uint32_t i = 0; i < cull.shadow_count; i++) {
-				static_cast<InstanceLightData *>(cull.shadows[i].instance->base_data)->cascade_cache_generation = directional_shadow_generation;
+				if (cull.shadows[i].keeps_splits) {
+					static_cast<InstanceLightData *>(cull.shadows[i].instance->base_data)->cascade_cache_generation = directional_shadow_generation;
+				}
 			}
 		}
 
