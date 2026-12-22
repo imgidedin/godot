@@ -295,6 +295,7 @@ private:
 		uint32_t shader_id = 0;
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
+		bool update_on_use = false; // No instance used it when it was its turn to update: the first one that does updates it.
 		HashMap<StringName, Variant> params;
 		int32_t priority = 0;
 		RID next_pass;
@@ -484,6 +485,7 @@ public:
 	bool owns_material(RID p_rid) { return material_owner.owns(p_rid); }
 
 	void _material_queue_update(Material *material, bool p_uniform, bool p_texture);
+	bool _material_update(Material *p_material);
 	void _update_queued_materials();
 
 	virtual RID material_allocate() override;

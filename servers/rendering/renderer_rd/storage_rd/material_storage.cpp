@@ -2435,6 +2435,19 @@ void MaterialStorage::_material_queue_update(Material *material, bool p_uniform,
 	material_update_list.add(&material->update_element);
 }
 
+// Returns whether the material got another uniform set.
+bool MaterialStorage::_material_update(Material *p_material) {
+	bool uniforms_changed = false;
+
+	if (p_material->data) {
+		uniforms_changed = p_material->data->update_parameters(p_material->params, p_material->uniform_dirty, p_material->texture_dirty);
+	}
+	p_material->texture_dirty = false;
+	p_material->uniform_dirty = false;
+
+	return uniforms_changed;
+}
+
 void MaterialStorage::_update_queued_materials() {
 	SelfList<Material>::List copy;
 	{
@@ -2449,15 +2462,16 @@ void MaterialStorage::_update_queued_materials() {
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
-		bool uniforms_changed = false;
 
-		if (material->data) {
-			uniforms_changed = material->data->update_parameters(material->params, material->uniform_dirty, material->texture_dirty);
+		if (material->shader_type == SHADER_TYPE_3D && !material->dependency.has_instances()) {
+			// Nothing draws with it: a scene that was just loaded, which may never be (its materials are often replaced
+			// before it's shown). Updating it now would stall the frame until its shader is compiled, for an uniform
+			// set that nobody binds. material_update_dependency() does it for the first instance.
+			material->update_on_use = true;
+			continue;
 		}
-		material->texture_dirty = false;
-		material->uniform_dirty = false;
 
-		if (uniforms_changed) {
+		if (_material_update(material)) {
 			//some implementations such as the mobile 3D renderer cache the material uniform set, so update is required
 			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 		}
@@ -2676,6 +2690,11 @@ void MaterialStorage::material_update_dependency(RID p_material, DependencyTrack
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
 	p_instance->update_dependency(&material->dependency);
+	if (material->update_on_use) {
+		// (no other instance has its uniform set: nobody to notify)
+		material->update_on_use = false;
+		_material_update(material);
+	}
 	if (material->next_pass.is_valid()) {
 		material_update_dependency(material->next_pass, p_instance);
 	}

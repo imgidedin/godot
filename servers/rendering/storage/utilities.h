@@ -68,6 +68,7 @@ public:
 
 	void changed_notify(DependencyChangedNotification p_notification);
 	void deleted_notify(const RID &p_rid);
+	bool has_instances() const { return !instances.is_empty(); }
 
 	~Dependency();
 
