@@ -610,6 +610,21 @@ float DirectionalLight3D::get_split_cache_margin() const {
 	return split_cache_margin;
 }
 
+// A second, smaller size for the first split: `p_distance` meters, less than directional_shadow_split_1 gives. Its map
+// has the same texels, so they are finer. The light uses it while what the camera looks at
+// (Camera3D.shadow_focus_distance) fits in it, and its own size when that is further: the first split ends just past
+// who is being looked at, near or a few steps away. Coming near or going away, one size turns into the other over a
+// tenth of its reach, with both drawn meanwhile; out of there only one is. 0 turns it off. It needs
+// directional_shadow_blend_splits.
+void DirectionalLight3D::set_close_split(float p_distance) {
+	close_split = MAX(p_distance, 0.0f);
+	RS::get_singleton()->light_directional_set_close_split(light, close_split);
+}
+
+float DirectionalLight3D::get_close_split() const {
+	return close_split;
+}
+
 void DirectionalLight3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_shadow_mode", "mode"), &DirectionalLight3D::set_shadow_mode);
 	ClassDB::bind_method(D_METHOD("get_shadow_mode"), &DirectionalLight3D::get_shadow_mode);
@@ -625,6 +640,8 @@ void DirectionalLight3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_split_cache", "from_split", "margin"), &DirectionalLight3D::set_split_cache);
 	ClassDB::bind_method(D_METHOD("get_split_cache_from"), &DirectionalLight3D::get_split_cache_from);
 	ClassDB::bind_method(D_METHOD("get_split_cache_margin"), &DirectionalLight3D::get_split_cache_margin);
+	ClassDB::bind_method(D_METHOD("set_close_split", "distance"), &DirectionalLight3D::set_close_split);
+	ClassDB::bind_method(D_METHOD("get_close_split"), &DirectionalLight3D::get_close_split);
 
 	ADD_GROUP("Directional Shadow", "directional_shadow_");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "directional_shadow_mode", PROPERTY_HINT_ENUM, "Orthogonal (Fast),PSSM 2 Splits (Average),PSSM 4 Splits (Slow)"), "set_shadow_mode", "get_shadow_mode");

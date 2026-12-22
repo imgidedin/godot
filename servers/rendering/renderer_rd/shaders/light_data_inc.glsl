@@ -128,4 +128,10 @@ struct DirectionalLightData {
 	vec2 uv_scale2;
 	vec2 uv_scale3;
 	vec2 uv_scale4;
+	// The first split in its small box, in directional_shadow_kept_atlas (DirectionalLight3D.set_close_split).
+	mat4 shadow_close_matrix;
+	float shadow_close_weight; // against the light's own first split (0: not drawn)
+	float shadow_close_split; // where it ends
+	float shadow_close_bias;
+	float shadow_close_normal_bias;
 };

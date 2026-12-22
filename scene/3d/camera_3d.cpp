@@ -607,6 +607,20 @@ Camera3D::KeepAspect Camera3D::get_keep_aspect_mode() const {
 	return keep_aspect;
 }
 
+// How far, along the view, what this camera looks at ends (meters): the size of the first shadow split follows it
+// (DirectionalLight3D.set_close_split). 0: not told, as if it were right in front of the camera.
+void Camera3D::set_shadow_focus_distance(real_t p_distance) {
+	if (shadow_focus_distance == p_distance) {
+		return;
+	}
+	shadow_focus_distance = p_distance;
+	RenderingServer::get_singleton()->camera_set_shadow_focus_distance(camera, p_distance);
+}
+
+real_t Camera3D::get_shadow_focus_distance() const {
+	return shadow_focus_distance;
+}
+
 void Camera3D::set_doppler_tracking(DopplerTracking p_tracking) {
 	if (doppler_tracking == p_tracking) {
 		return;
@@ -668,6 +682,8 @@ void Camera3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_compositor"), &Camera3D::get_compositor);
 	ClassDB::bind_method(D_METHOD("set_keep_aspect_mode", "mode"), &Camera3D::set_keep_aspect_mode);
 	ClassDB::bind_method(D_METHOD("get_keep_aspect_mode"), &Camera3D::get_keep_aspect_mode);
+	ClassDB::bind_method(D_METHOD("set_shadow_focus_distance", "distance"), &Camera3D::set_shadow_focus_distance);
+	ClassDB::bind_method(D_METHOD("get_shadow_focus_distance"), &Camera3D::get_shadow_focus_distance);
 	ClassDB::bind_method(D_METHOD("set_doppler_tracking", "mode"), &Camera3D::set_doppler_tracking);
 	ClassDB::bind_method(D_METHOD("get_doppler_tracking"), &Camera3D::get_doppler_tracking);
 	ClassDB::bind_method(D_METHOD("get_frustum"), &Camera3D::_get_frustum);
@@ -697,6 +713,7 @@ void Camera3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR2, "frustum_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_frustum_offset", "get_frustum_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "near", PROPERTY_HINT_RANGE, "0.001,10,0.001,or_greater,exp,suffix:m"), "set_near", "get_near");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "far", PROPERTY_HINT_RANGE, "0.01,4000,0.01,or_greater,exp,suffix:m"), "set_far", "get_far");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shadow_focus_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater,suffix:m"), "set_shadow_focus_distance", "get_shadow_focus_distance");
 
 	BIND_ENUM_CONSTANT(PROJECTION_PERSPECTIVE);
 	BIND_ENUM_CONSTANT(PROJECTION_ORTHOGONAL);

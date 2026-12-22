@@ -181,6 +181,7 @@ private:
 	uint32_t split_caster_mask[4] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF };
 	int split_cache_from = 0;
 	float split_cache_margin = 0.2;
+	float close_split = 0.0;
 
 protected:
 	static void _bind_methods();
@@ -202,6 +203,9 @@ public:
 	void set_split_cache(int p_from_split, float p_margin);
 	int get_split_cache_from() const;
 	float get_split_cache_margin() const;
+
+	void set_close_split(float p_distance);
+	float get_close_split() const;
 
 	DirectionalLight3D();
 };

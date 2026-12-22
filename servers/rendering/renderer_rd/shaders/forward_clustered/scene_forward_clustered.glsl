@@ -2384,11 +2384,13 @@ void fragment_shader(in SceneData scene_data) {
 					vec3 light_dir = directional_lights.data[i].direction;
 					vec3 base_normal_bias = geo_normal * (1.0 - max(0.0, dot(light_dir, -geo_normal)));
 
-#define BIAS_FUNC(m_var, m_idx)                                                                 \
-	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx];                     \
-	vec3 normal_bias = base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx]; \
-	normal_bias -= light_dir * dot(light_dir, normal_bias);                                     \
+#define BIAS_BY(m_var, m_bias, m_normal_bias)               \
+	m_var.xyz += light_dir * m_bias;                        \
+	vec3 normal_bias = base_normal_bias * m_normal_bias;    \
+	normal_bias -= light_dir * dot(light_dir, normal_bias); \
 	m_var.xyz += normal_bias;
+
+#define BIAS_FUNC(m_var, m_idx) BIAS_BY(m_var, directional_lights.data[i].shadow_bias[m_idx], directional_lights.data[i].shadow_normal_bias[m_idx])
 
 					//version with soft shadows, more expensive
 					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
@@ -2529,12 +2531,23 @@ void fragment_shader(in SceneData scene_data) {
 						if (directional_lights.data[i].blend_splits) {
 							float pssm_blend;
 							float blur_factor2;
+							float close_blend = 0.0;
 
 							if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 								vec4 v = vec4(vertex, 1.0);
 								BIAS_FUNC(v, 1)
 								pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.x - directional_lights.data[i].shadow_split_offsets.x * 0.1, directional_lights.data[i].shadow_split_offsets.x, depth_z);
+								float close_weight = directional_lights.data[i].shadow_close_weight;
+								if (close_weight > 0.0) {
+									// The first split is going from one size to the other, and the shadow is what each size alone
+									// would give, by its weight. With the small one the next split comes in sooner, over the last
+									// tenth of its reach: so three maps at most, each read once.
+									float close_end = directional_lights.data[i].shadow_close_split;
+									float close_pssm_blend = smoothstep(close_end - close_end * 0.1, close_end, depth_z);
+									close_blend = close_weight * (1.0 - close_pssm_blend);
+									pssm_blend = mix(pssm_blend, close_pssm_blend, close_weight) / (1.0 - close_blend);
+								}
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
 							} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
@@ -2564,6 +2577,16 @@ void fragment_shader(in SceneData scene_data) {
 								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, scene_data.taa_frame_count);
 								shadow = mix(shadow, shadow2, pssm_blend);
 							}
+
+							if (close_blend > 0.0) {
+								vec4 v = vec4(vertex, 1.0);
+								BIAS_BY(v, directional_lights.data[i].shadow_close_bias, directional_lights.data[i].shadow_close_normal_bias)
+								pssm_coord = (directional_lights.data[i].shadow_close_matrix * v);
+								pssm_coord /= pssm_coord.w;
+
+								float shadow_close = sample_directional_pcf_shadow(directional_shadow_kept_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale, pssm_coord, scene_data.taa_frame_count);
+								shadow = mix(shadow, shadow_close, close_blend);
+							}
 						}
 					}
 
@@ -2585,6 +2608,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 
 #undef BIAS_FUNC
+#undef BIAS_BY
 				} // shadows
 
 				if (i < 4) {

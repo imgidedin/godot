@@ -72,7 +72,7 @@ String RenderingLightCuller::Data::plane_bitfield_to_string(unsigned int BF) {
 }
 #endif
 
-void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, const real_t *p_split_distances) {
+void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, int p_cascade_count, const real_t *p_begins, const real_t *p_ends) {
 	//data.directional_light = p_instance;
 	// Something is probably going wrong, we shouldn't have this many directional lights...
 	ERR_FAIL_COND(p_directional_light_id > 512);
@@ -83,10 +83,10 @@ void RenderingLightCuller::prepare_directional_light(const RendererSceneCull::In
 		data.directional_cull_planes.resize(p_directional_light_id + 1);
 	}
 
-	_prepare_light(*p_instance, p_directional_light_id, p_split_distances);
+	_prepare_light(*p_instance, p_directional_light_id, p_cascade_count, p_begins, p_ends);
 }
 
-bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id, const real_t *p_split_distances) {
+bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id, int p_cascade_count, const real_t *p_begins, const real_t *p_ends) {
 	if (!data.is_active()) {
 		return true;
 	}
@@ -110,22 +110,6 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 		} break;
 		case RSE::LIGHT_DIRECTIONAL:
 			lsource.type = LightSource::ST_DIRECTIONAL;
-
-			switch (RSG::light_storage->light_directional_get_shadow_mode(p_instance.base)) {
-				case RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL:
-					lsource.cascade_count = 1;
-					break;
-				case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS:
-					lsource.cascade_count = 2;
-					break;
-				case RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS:
-					lsource.cascade_count = 4;
-					break;
-				default:
-					ERR_FAIL_V_MSG(false, "Only directional lights with 1, 2, or 4 shadow cascades are supported.");
-					break;
-			}
-			lsource.blend_splits = RSG::light_storage->light_directional_get_blend_splits(p_instance.base);
 			break;
 	}
 
@@ -139,30 +123,9 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 	if (p_directional_light_id == -1) {
 		visible = _add_light_camera_planes(data.regular_cull_planes, lsource, { &data.frustum_planes[0], data.frustum_points });
 	} else {
-		int used_planes = 1 + lsource.cascade_count; // 2 for ortho (near+far), 3 for pssm2 (near+mid+far), 5 for pssm4 (near+3mids+far).
-		Plane boundary_planes[5];
-		{
-#ifdef LIGHT_CULLER_DEBUG_LOGGING
-			if (is_logging()) {
-				String distances;
-				for (int i = 0; i < used_planes; i++) {
-					distances += String(Variant(p_split_distances[i])) + "m ";
-				}
-				print_line("cascade split planes: " + distances);
-			}
-#endif
-			Vector3 camera_normal = data.camera_transform.basis.xform(Vector3(0, 0, 1)).normalized();
-			for (int i = 0; i < used_planes; i++) {
-				real_t plane_distance = p_split_distances[i];
+		const Vector3 camera_normal = data.camera_transform.basis.xform(Vector3(0, 0, 1)).normalized();
 
-				//Plane compute
-				boundary_planes[i] = Plane(
-						camera_normal,
-						data.camera_transform.origin + camera_normal * -plane_distance);
-			}
-		}
-
-		for (int i = 0; i < lsource.cascade_count; i++) {
+		for (int i = 0; i < p_cascade_count; i++) {
 			/*
 			enum PlaneOrder {
 				PLANE_NEAR,
@@ -175,8 +138,8 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 			};
 			*/
 			Plane cull_planes[6] = {
-				boundary_planes[MAX(i - (lsource.blend_splits ? 1 : 0), 0)],
-				Plane(-boundary_planes[i + 1].normal, -boundary_planes[i + 1].d), // Normal flip to ensure far is outward-facing.
+				Plane(camera_normal, data.camera_transform.origin - camera_normal * p_begins[i]),
+				Plane(-camera_normal, data.camera_transform.origin - camera_normal * p_ends[i]), // Normal flip to ensure far is outward-facing.
 				data.frustum_planes[2],
 				data.frustum_planes[3],
 				data.frustum_planes[4],

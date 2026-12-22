@@ -72,6 +72,7 @@ private:
 		uint32_t shadow_caster_mask = 0xFFFFFFFF;
 		int split_cache_from = 0; // directional: splits from this one on are kept between frames (0: none)
 		float split_cache_margin = 0.2; // how much bigger those splits are fitted, so they keep covering the camera
+		float close_split = 0.0; // directional: the first split's other size, for when what the camera looks at is near (0: none)
 		uint32_t split_caster_mask[4] = { 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF }; // directional: casters per split, on top of shadow_caster_mask
 		bool distance_fade = false;
 		real_t distance_fade_begin = 40.0;
@@ -126,6 +127,7 @@ private:
 		uint64_t last_pass = 0;
 		uint32_t cull_mask = 0;
 		uint32_t light_directional_index = 0;
+		float close_split_weight = 0.0; // light_instance_set_close_split_weight
 
 		Rect2 directional_rect;
 
@@ -227,6 +229,12 @@ private:
 		float uv_scale2[2];
 		float uv_scale3[2];
 		float uv_scale4[2];
+		// The first split in its small box, in the kept atlas (light_instance_set_close_split_weight).
+		float shadow_close_matrix[16];
+		float shadow_close_weight;
+		float shadow_close_split;
+		float shadow_close_bias;
+		float shadow_close_normal_bias;
 	};
 
 	uint32_t max_directional_lights;
@@ -450,6 +458,8 @@ private:
 		RID fb; //when renderign direct
 		// The still images of the kept splits (DirectionalLight3D.set_split_cache), at the same places as
 		// in depth: copied into it every frame, under the casters that move (RenderShadowData::KEPT_MOVING).
+		// And, at the first split's place, which none of them takes, that split in its other size while both
+		// are read (DirectionalLight3D.set_close_split, RenderShadowData::CLOSE_SPLIT).
 		RID kept;
 		RID kept_fb;
 
@@ -473,7 +483,7 @@ private:
 	/* PIPELINE HINTS */
 
 	bool shadow_cubemaps_used = false;
-	bool directional_shadow_kept_used = false; // a directional light keeps splits (light_directional_set_split_cache)
+	bool directional_shadow_kept_used = false; // a directional light draws into the kept atlas (light_directional_set_split_cache, set_close_split)
 	bool shadow_dual_paraboloid_used = false;
 
 public:
@@ -527,6 +537,8 @@ public:
 	virtual void light_directional_set_split_cache(RID p_light, int p_from_split, float p_margin) override;
 	virtual int light_directional_get_split_cache_from(RID p_light) const override;
 	virtual float light_directional_get_split_cache_margin(RID p_light) const override;
+	virtual void light_directional_set_close_split(RID p_light, float p_distance) override;
+	virtual float light_directional_get_close_split(RID p_light) const override;
 	virtual void light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) override;
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) override;
 
@@ -649,6 +661,7 @@ public:
 	virtual void light_instance_set_transform(RID p_light_instance, const Transform3D &p_transform) override;
 	virtual void light_instance_set_aabb(RID p_light_instance, const AABB &p_aabb) override;
 	virtual void light_instance_set_shadow_transform(RID p_light_instance, const Projection &p_projection, const Transform3D &p_transform, float p_far, float p_split, int p_pass, float p_shadow_texel_size, float p_bias_scale = 1.0, float p_range_begin = 0, const Vector2 &p_uv_scale = Vector2()) override;
+	virtual void light_instance_set_close_split_weight(RID p_light_instance, float p_weight) override;
 	virtual void light_instance_mark_visible(RID p_light_instance) override;
 
 	virtual bool light_instance_is_shadow_visible_at_position(RID p_light_instance, const Vector3 &p_position) const override {
@@ -1202,6 +1215,10 @@ public:
 
 	_FORCE_INLINE_ RID directional_shadow_get_kept_fb() {
 		return directional_shadow.kept_fb;
+	}
+
+	_FORCE_INLINE_ RID directional_shadow_get_kept_texture() {
+		return directional_shadow.kept;
 	}
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {

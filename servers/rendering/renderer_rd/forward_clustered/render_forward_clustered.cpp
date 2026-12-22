@@ -1644,7 +1644,8 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		// Directional splits kept between frames (DirectionalLight3D.set_split_cache, RenderShadowData::Kind):
 		// the still images of those drawn again this frame go into the kept atlas, with the splits that
 		// are not kept; then every kept split's still image is copied into the shadow atlas, and the
-		// casters that move are drawn over it below, with the rest.
+		// casters that move are drawn over it below, with the rest. The first split in its small box
+		// (DirectionalLight3D.set_close_split) goes into the kept atlas too, and is read there.
 		bool kept_splits = false;
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			kept_splits = kept_splits || p_render_data->render_shadows[p_render_data->directional_shadows[i]].kind != RenderShadowData::DRAW;
@@ -1655,7 +1656,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 				const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
 				if (rs.kind != RenderShadowData::KEPT_MOVING) {
-					_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, rs.kind == RenderShadowData::KEPT_STILL);
+					_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, rs.kind != RenderShadowData::DRAW);
 				}
 			}
 			_render_shadow_process();
@@ -2920,7 +2921,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 
 		zfar = RSG::light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
 
-		// (a kept split's still image goes into the kept atlas, at the same place: RenderShadowData::KEPT_STILL)
+		// (a kept split's still image goes into the kept atlas, at the same place: RenderShadowData::KEPT_STILL, CLOSE_SPLIT)
 		render_fb = p_to_kept ? light_storage->directional_shadow_get_kept_fb() : light_storage->direction_shadow_get_fb();
 		render_texture = RID();
 		flip_y = true;
@@ -3728,6 +3729,17 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(u);
 	}
 	{
+		RD::Uniform u;
+		u.binding = 37;
+		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+		if (p_use_directional_shadow_atlas && RendererRD::LightStorage::get_singleton()->directional_shadow_get_kept_texture().is_valid()) {
+			u.append_id(RendererRD::LightStorage::get_singleton()->directional_shadow_get_kept_texture());
+		} else {
+			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
+		}
+		uniforms.push_back(u);
+	}
+	{
 		Vector<RID> textures;
 		textures.resize(scene_state.max_lightmaps * 2);
 
@@ -4076,10 +4088,10 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 		uniforms.push_back(u);
 	}
 
-	{
-		// No directional shadow atlas.
+	for (int binding : { 6, 37 }) {
+		// No directional shadow atlas, nor the kept one.
 		RD::Uniform u;
-		u.binding = 6;
+		u.binding = binding;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
 		u.append_id(texture);

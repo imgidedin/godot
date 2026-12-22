@@ -317,6 +317,7 @@ public:
 	virtual void light_set_shadow_caster_mask(RID p_light, uint32_t p_caster_mask) = 0;
 	virtual void light_directional_set_split_caster_mask(RID p_light, int p_split, uint32_t p_caster_mask) = 0;
 	virtual void light_directional_set_split_cache(RID p_light, int p_from_split, float p_margin) = 0;
+	virtual void light_directional_set_close_split(RID p_light, float p_distance) = 0;
 
 	virtual void light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) = 0;
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) = 0;
@@ -534,6 +535,7 @@ public:
 	virtual void camera_set_camera_attributes(RID p_camera, RID p_camera_attributes) = 0;
 	virtual void camera_set_compositor(RID p_camera, RID p_compositor) = 0;
 	virtual void camera_set_use_vertical_aspect(RID p_camera, bool p_enable) = 0;
+	virtual void camera_set_shadow_focus_distance(RID p_camera, float p_distance) = 0;
 
 	/* VIEWPORT API */
 

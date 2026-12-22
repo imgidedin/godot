@@ -495,6 +495,7 @@ public:
 	FUNC2(light_set_shadow_caster_mask, RID, uint32_t)
 	FUNC3(light_directional_set_split_caster_mask, RID, int, uint32_t)
 	FUNC3(light_directional_set_split_cache, RID, int, float)
+	FUNC2(light_directional_set_close_split, RID, float)
 	FUNC2(light_set_bake_mode, RID, RSE::LightBakeMode)
 	FUNC2(light_set_max_sdfgi_cascade, RID, uint32_t)
 
@@ -721,6 +722,7 @@ public:
 	FUNC2(camera_set_camera_attributes, RID, RID)
 	FUNC2(camera_set_compositor, RID, RID)
 	FUNC2(camera_set_use_vertical_aspect, RID, bool)
+	FUNC2(camera_set_shadow_focus_distance, RID, float)
 
 	/* OCCLUDER */
 	FUNCRIDSPLIT(occluder)

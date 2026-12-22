@@ -46,7 +46,7 @@ private:
 public:
 	enum {
 		MAX_DIRECTIONAL_LIGHTS = 8,
-		MAX_DIRECTIONAL_LIGHT_CASCADES = 4,
+		MAX_DIRECTIONAL_LIGHT_CASCADES = 5, // the splits, and the first one in its small box (DirectionalLight3D.set_close_split)
 		MAX_RENDER_VIEWS = 2
 	};
 
@@ -285,10 +285,13 @@ public:
 		// KEPT_STILL, the casters that stand still, into the kept atlas (only on the frames it is drawn
 		// again), and KEPT_MOVING, every frame: the kept atlas copied into the shadow atlas and the casters
 		// that move drawn over it.
+		// CLOSE_SPLIT is the first split in its small box (DirectionalLight3D.set_close_split), on the frames it
+		// is read besides the light's own: into the kept atlas, at the first split's place, and read from there.
 		enum Kind {
 			DRAW,
 			KEPT_STILL,
 			KEPT_MOVING,
+			CLOSE_SPLIT,
 		};
 
 		RID light;
@@ -328,6 +331,7 @@ public:
 		Projection view_projection[RendererSceneRender::MAX_RENDER_VIEWS];
 		Vector2 taa_jitter;
 		float taa_frame_count = 0.0f;
+		float shadow_focus_distance = 0.0f; // camera_set_shadow_focus_distance
 
 		void set_camera(const Transform3D p_transform, const Projection p_projection, bool p_is_orthogonal, bool p_vaspect, const Vector2 &p_taa_jitter = Vector2(), float p_taa_frame_count = 0.0f, uint32_t p_visible_layers = 0xFFFFFFFF);
 		void set_multiview_camera(uint32_t p_view_count, const Transform3D *p_transforms, const Projection *p_projections, bool p_is_orthogonal, bool p_vaspect, uint32_t p_visible_layers = 0xFFFFFFFF);

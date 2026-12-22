@@ -84,6 +84,7 @@ public:
 		Vector2 offset;
 		uint32_t visible_layers;
 		bool vaspect;
+		float shadow_focus_distance; // how far what it looks at ends (0: not told)
 		RID env;
 		RID attributes;
 		RID compositor;
@@ -99,6 +100,7 @@ public:
 			size = 1.0;
 			offset = Vector2();
 			vaspect = false;
+			shadow_focus_distance = 0.0;
 		}
 	};
 
@@ -116,6 +118,7 @@ public:
 	virtual void camera_set_camera_attributes(RID p_camera, RID p_attributes);
 	virtual void camera_set_compositor(RID p_camera, RID p_compositor);
 	virtual void camera_set_use_vertical_aspect(RID p_camera, bool p_enable);
+	virtual void camera_set_shadow_focus_distance(RID p_camera, float p_distance);
 	virtual bool is_camera(RID p_camera) const;
 
 	/* OCCLUDER API */
@@ -741,7 +744,7 @@ public:
 	// Each viewport has its own: a second camera that draws the same light would take the grids to where it is,
 	// and every edge the first one sees would be sampled again at other points when it draws next.
 	struct DirectionalShadowGrids {
-		Vector3 pivots[4]; // of each split
+		Vector3 pivots[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; // of each split, and the last one of the first split's small box
 
 		DirectionalShadowGrids() {
 			for (Vector3 &pivot : pivots) {
@@ -1175,7 +1178,7 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
-	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_cam_focus);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
@@ -1207,8 +1210,9 @@ public:
 				bool reuse = false; // kept from an earlier frame: only the casters that move are drawn (set_split_cache)
 				bool kept = false; // kept split: its still image takes all casters in its box, none dropped by the camera
 
-			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
+			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; // the splits and, while close_weight is not 0, the first one in its small box
 			uint32_t cascade_count;
+			real_t close_weight; // how much that one counts against the first split
 
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 

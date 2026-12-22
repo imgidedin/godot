@@ -68,6 +68,8 @@ public:
 	virtual void light_directional_set_split_cache(RID p_light, int p_from_split, float p_margin) = 0;
 	virtual int light_directional_get_split_cache_from(RID p_light) const = 0;
 	virtual float light_directional_get_split_cache_margin(RID p_light) const = 0;
+	virtual void light_directional_set_close_split(RID p_light, float p_distance) = 0;
+	virtual float light_directional_get_close_split(RID p_light) const = 0;
 	virtual void light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) = 0;
 	virtual void light_set_max_sdfgi_cascade(RID p_light, uint32_t p_cascade) = 0;
 
@@ -112,6 +114,9 @@ public:
 	virtual void light_instance_set_transform(RID p_light_instance, const Transform3D &p_transform) = 0;
 	virtual void light_instance_set_aabb(RID p_light_instance, const AABB &p_aabb) = 0;
 	virtual void light_instance_set_shadow_transform(RID p_light_instance, const Projection &p_projection, const Transform3D &p_transform, float p_far, float p_split, int p_pass, float p_shadow_texel_size, float p_bias_scale = 1.0, float p_range_begin = 0, const Vector2 &p_uv_scale = Vector2()) = 0;
+	// Directional: how much the first split in its small box, whose transform comes after those of the splits, counts
+	// against the light's own (0: not drawn).
+	virtual void light_instance_set_close_split_weight(RID p_light_instance, float p_weight) = 0;
 	virtual void light_instance_mark_visible(RID p_light_instance) = 0;
 	virtual bool light_instances_can_render_shadow_cube() const {
 		return true;

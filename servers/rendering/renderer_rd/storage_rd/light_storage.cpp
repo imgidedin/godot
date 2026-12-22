@@ -386,6 +386,26 @@ float LightStorage::light_directional_get_split_cache_margin(RID p_light) const 
 	return light->split_cache_margin;
 }
 
+void LightStorage::light_directional_set_close_split(RID p_light, float p_distance) {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL(light);
+
+	light->close_split = MAX(p_distance, 0.0f);
+	if (light->close_split > 0.0) {
+		directional_shadow_kept_used = true; // (see light_directional_set_split_cache)
+	}
+
+	light->version++;
+	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
+}
+
+float LightStorage::light_directional_get_close_split(RID p_light) const {
+	Light *light = light_owner.get_or_null(p_light);
+	ERR_FAIL_NULL_V(light, 0.0);
+
+	return light->close_split;
+}
+
 void LightStorage::light_set_bake_mode(RID p_light, RSE::LightBakeMode p_bake_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
@@ -687,6 +707,12 @@ void LightStorage::light_instance_set_shadow_transform(RID p_light_instance, con
 	light_instance->shadow_transform[p_pass].uv_scale = p_uv_scale;
 }
 
+void LightStorage::light_instance_set_close_split_weight(RID p_light_instance, float p_weight) {
+	LightInstance *light_instance = light_instance_owner.get_or_null(p_light_instance);
+	ERR_FAIL_NULL(light_instance);
+	light_instance->close_split_weight = p_weight;
+}
+
 void LightStorage::light_instance_mark_visible(RID p_light_instance) {
 	LightInstance *light_instance = light_instance_owner.get_or_null(p_light_instance);
 	ERR_FAIL_NULL(light_instance);
@@ -875,29 +901,33 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 					int limit = smode == RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL ? 0 : (smode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 1 : 3);
 					light_data.blend_splits = (smode != RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL) && light->directional_blend_splits;
-					for (int j = 0; j < 4; j++) {
-						Rect2 atlas_rect = light_instance->shadow_transform[j].atlas_rect;
+					// From the view to a place in the atlas and a depth.
+					auto store_shadow_matrix = [&](const LightInstance::ShadowTransform &p_shadow, float *r_matrix) {
 						Projection correction;
 						correction.set_depth_correction(false, true, false);
-						Projection matrix = correction * light_instance->shadow_transform[j].camera;
-						float split = light_instance->shadow_transform[MIN(limit, j)].split;
+						Projection matrix = correction * p_shadow.camera;
 
 						Projection bias;
 						bias.set_light_bias();
 						Projection rectm;
-						rectm.set_light_atlas_rect(atlas_rect);
+						rectm.set_light_atlas_rect(p_shadow.atlas_rect);
 
-						Transform3D modelview = (inverse_transform * light_instance->shadow_transform[j].transform).inverse();
+						Transform3D modelview = (inverse_transform * p_shadow.transform).inverse();
 
 						Projection shadow_mtx = rectm * bias * matrix * modelview;
-						light_data.shadow_split_offsets[j] = split;
+						RendererRD::MaterialStorage::store_camera(shadow_mtx, r_matrix);
+					};
+
+					for (int j = 0; j < 4; j++) {
+						Rect2 atlas_rect = light_instance->shadow_transform[j].atlas_rect;
+						store_shadow_matrix(light_instance->shadow_transform[j], light_data.shadow_matrices[j]);
+						light_data.shadow_split_offsets[j] = light_instance->shadow_transform[MIN(limit, j)].split;
 						float bias_scale = light_instance->shadow_transform[j].bias_scale * light_data.soft_shadow_scale;
 						light_data.shadow_bias[j] = light->param[RSE::LIGHT_PARAM_SHADOW_BIAS] / 100.0 * bias_scale;
 						light_data.shadow_normal_bias[j] = light->param[RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS] * light_instance->shadow_transform[j].shadow_texel_size;
 						light_data.shadow_transmittance_bias[j] = light->param[RSE::LIGHT_PARAM_TRANSMITTANCE_BIAS] / 100.0 * bias_scale;
 						light_data.shadow_z_range[j] = light_instance->shadow_transform[j].farplane;
 						light_data.shadow_range_begin[j] = light_instance->shadow_transform[j].range_begin;
-						RendererRD::MaterialStorage::store_camera(shadow_mtx, light_data.shadow_matrices[j]);
 
 						Vector2 uv_scale = light_instance->shadow_transform[j].uv_scale;
 						uv_scale *= atlas_rect.size; //adapt to atlas size
@@ -919,6 +949,15 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 								light_data.uv_scale4[1] = uv_scale.y;
 							} break;
 						}
+					}
+
+					light_data.shadow_close_weight = light_instance->close_split_weight;
+					if (light_instance->close_split_weight > 0.0) {
+						const LightInstance::ShadowTransform &close_split = light_instance->shadow_transform[limit + 1]; // (after the splits)
+						store_shadow_matrix(close_split, light_data.shadow_close_matrix);
+						light_data.shadow_close_split = close_split.split;
+						light_data.shadow_close_bias = light->param[RSE::LIGHT_PARAM_SHADOW_BIAS] / 100.0 * close_split.bias_scale * light_data.soft_shadow_scale;
+						light_data.shadow_close_normal_bias = light->param[RSE::LIGHT_PARAM_SHADOW_NORMAL_BIAS] * close_split.shadow_texel_size;
 					}
 
 					float fade_start = light->param[RSE::LIGHT_PARAM_SHADOW_FADE_START];
@@ -2823,7 +2862,8 @@ uint32_t LightStorage::get_directional_shadow_depth_usage_bits() {
 }
 
 uint32_t LightStorage::get_directional_shadow_kept_usage_bits() {
-	return RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	// (Read by the scene too, for the first split in its small box: DirectionalLight3D.set_close_split.)
+	return get_shadow_atlas_depth_usage_bits() | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 }
 
 bool LightStorage::get_directional_shadow_use_16_bits() const {
@@ -2865,6 +2905,8 @@ void LightStorage::update_directional_shadow_kept() {
 	}
 }
 
+// (The pass after the last split, the first one in its small box, takes the first one's place: in the kept atlas,
+// RenderShadowData::CLOSE_SPLIT.)
 Rect2i LightStorage::light_instance_get_directional_split_rect(RID p_light_instance, int p_pass) {
 	Rect2i rect = light_instance_get_directional_rect(p_light_instance);
 	RID base = light_instance_get_base_light(p_light_instance);
@@ -2880,7 +2922,7 @@ Rect2i LightStorage::light_instance_get_directional_split_rect(RID p_light_insta
 		}
 	} else if (light_directional_get_shadow_mode(base) == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS) {
 		rect.size.height /= 2;
-		if (p_pass != 0) {
+		if (p_pass == 1) {
 			rect.position.y += rect.size.height;
 		}
 	}

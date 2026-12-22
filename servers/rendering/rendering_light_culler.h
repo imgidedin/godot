@@ -85,8 +85,6 @@ private:
 			type = ST_UNKNOWN;
 			angle = 0.0f;
 			range = FLT_MAX;
-			cascade_count = 0;
-			blend_splits = false;
 		}
 
 		// All in world space, culling done in world space.
@@ -99,9 +97,6 @@ private:
 		float width; // For area light.
 		float height;
 		Vector2 area_size; // For area light.
-
-		int cascade_count;
-		bool blend_splits;
 	};
 
 	// Directional lights have separate cull frustums for each cascade, so this struct is needed to specify which one to use for each cull step.
@@ -158,8 +153,8 @@ public:
 
 	// Directional lights are prepared in advance, and can be culled multithreaded chopping and changing between
 	// different directional_light_id.
-	// `p_split_distances`: from the camera, where the first cascade begins and where each one ends.
-	void prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, const real_t *p_split_distances);
+	// `p_begins`, `p_ends`: from the camera, where the slice of each of its `p_cascade_count` maps begins and ends.
+	void prepare_directional_light(const RendererSceneCull::Instance *p_instance, int32_t p_directional_light_id, int p_cascade_count, const real_t *p_begins, const real_t *p_ends);
 
 	// Return false if the instance is to be culled.
 	bool cull_directional_light(const RendererSceneCull::InstanceBounds &p_bound, int32_t p_directional_light_id, int32_t p_cascade);
@@ -179,10 +174,10 @@ private:
 	};
 
 	struct DirectionalCullPlanes {
-		LightCullPlanes planes[4]; // One set of cull planes per cascade
+		LightCullPlanes planes[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; // One set of cull planes per cascade
 	};
 
-	bool _prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id = -1, const real_t *p_split_distances = nullptr);
+	bool _prepare_light(const RendererSceneCull::Instance &p_instance, int32_t p_directional_light_id = -1, int p_cascade_count = 0, const real_t *p_begins = nullptr, const real_t *p_ends = nullptr);
 
 	// Avoid adding extra culling planes derived from near colinear triangles.
 	// The normals derived from these will be inaccurate, and can lead to false
