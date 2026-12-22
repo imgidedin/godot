@@ -5169,8 +5169,25 @@ RenderForwardClustered::SurfacePipelineData RenderForwardClustered::_surface_pip
 	return surface;
 }
 
-void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
-	_mesh_compile_pipelines_for_surface(_surface_pipeline_data(p_surface_cache), p_global, RSE::PIPELINE_SOURCE_SURFACE);
+// `r_requested`: what the surfaces before this one already asked for with the same `p_global`. A repeated request
+// submits nothing, but each of its dozens of pipelines still looks up its vertex and framebuffer formats again
+// (tens of microseconds per surface), and most surfaces of a scene repeat another's: copies of a mesh, or
+// meshes with the same format and shader.
+void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineRequest> &r_requested) {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const SurfacePipelineData surface = _surface_pipeline_data(p_surface_cache);
+	SurfacePipelineRequest request;
+	request.shader = surface.shader;
+	request.shader_shadow = surface.shader_shadow;
+	request.format = mesh_storage->mesh_surface_get_format(surface.mesh_surface);
+	request.format_shadow = mesh_storage->mesh_surface_get_format(surface.mesh_surface_shadow);
+	request.primitives = mesh_storage->mesh_surface_get_primitive(surface.mesh_surface) | (mesh_storage->mesh_surface_get_primitive(surface.mesh_surface_shadow) << 8);
+	request.flags = uint32_t(surface.instanced) | (uint32_t(surface.uses_opaque) << 1) | (uint32_t(surface.uses_transparent) << 2) | (uint32_t(surface.uses_depth) << 3) | (uint32_t(surface.can_use_lightmap) << 4);
+	if (r_requested.has(request)) {
+		return;
+	}
+	r_requested.insert(request);
+	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
 }
 
 bool RenderForwardClustered::_draw_pipelines_report_enabled() {
@@ -5257,12 +5274,13 @@ void RenderForwardClustered::_update_dirty_geometry_instances() {
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
+	HashSet<SurfacePipelineRequest> requested;
 	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		SelfList<GeometryInstanceSurfaceDataCache> *list = geometry_surface_compilation_all_list.first();
 		while (list != nullptr) {
 			GeometryInstanceSurfaceDataCache *surface_cache = list->self();
-			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_required);
+			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_required, requested);
 
 			if (surface_cache->compilation_dirty_element.in_list()) {
 				// Remove any elements from the dirty list as they don't need to be processed again.
@@ -5281,7 +5299,7 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 
 		while (geometry_surface_compilation_dirty_list.first() != nullptr) {
 			GeometryInstanceSurfaceDataCache *surface_cache = geometry_surface_compilation_dirty_list.first()->self();
-			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled);
+			_mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled, requested);
 			surface_cache->compilation_dirty_element.remove_from_list();
 		}
 	}

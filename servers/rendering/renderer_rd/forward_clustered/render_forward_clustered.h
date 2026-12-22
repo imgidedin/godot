@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_set.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
@@ -657,6 +658,31 @@ private:
 		bool can_use_lightmap = false;
 	};
 
+	// Everything the pipelines of a surface depend on, besides GlobalPipelineData: the mesh only enters with its
+	// vertex format and primitive. Two surfaces with the same request need the same pipelines.
+	struct SurfacePipelineRequest {
+		SceneShaderForwardClustered::ShaderData *shader = nullptr;
+		SceneShaderForwardClustered::ShaderData *shader_shadow = nullptr;
+		uint64_t format = 0;
+		uint64_t format_shadow = 0;
+		uint32_t primitives = 0;
+		uint32_t flags = 0;
+
+		bool operator==(const SurfacePipelineRequest &p_other) const {
+			return shader == p_other.shader && shader_shadow == p_other.shader_shadow && format == p_other.format && format_shadow == p_other.format_shadow && primitives == p_other.primitives && flags == p_other.flags;
+		}
+
+		uint32_t hash() const {
+			uint32_t h = hash_murmur3_one_64(uint64_t(shader));
+			h = hash_murmur3_one_64(uint64_t(shader_shadow), h);
+			h = hash_murmur3_one_64(format, h);
+			h = hash_murmur3_one_64(format_shadow, h);
+			h = hash_murmur3_one_32(primitives, h);
+			h = hash_murmur3_one_32(flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
 	struct GlobalPipelineData {
 		union {
 			uint32_t key;
@@ -698,7 +724,7 @@ private:
 	void _mesh_compile_pipeline_for_surface(SceneShaderForwardClustered::ShaderData *p_shader, void *p_mesh_surface, bool p_ubershader, bool p_instanced_surface, RSE::PipelineSource p_source, bool p_high_priority, SceneShaderForwardClustered::ShaderData::PipelineKey &r_pipeline_key, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RSE::PipelineSource p_source, Vector<ShaderPipelinePair> *r_pipeline_pairs = nullptr);
 	void _mesh_compile_pipelines_for_surface_samples(const SurfacePipelineData &p_surface, const GlobalPipelineData &p_global, RD::TextureSamples p_samples, RSE::PipelineSource p_source, bool p_high_priority, Vector<ShaderPipelinePair> *r_pipeline_pairs);
-	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global);
+	void _mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global, HashSet<SurfacePipelineRequest> &r_requested);
 	SurfacePipelineData _surface_pipeline_data(const GeometryInstanceSurfaceDataCache *p_surface_cache) const;
 
 	// Diagnostic of the ubershader pipelines compiled at draw time (--shadernomes among the user arguments).
