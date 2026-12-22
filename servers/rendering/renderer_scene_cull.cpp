@@ -2212,8 +2212,29 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	}
 	ends[splits - 1] = max_distance;
 
-	const real_t aspect = p_cam_projection.get_aspect();
-	const real_t fov = p_cam_projection.get_fov(); // (the horizontal one)
+	// The corners of the view at one meter in front of the camera (in the order of Projection::get_endpoints), and the
+	// cone that holds them: its axis, the angle to its side and how far from the camera its nearest and its farthest
+	// corner are. They come from the projection as it is: the window of a mirror's view (Camera3D.PROJECTION_FRUSTUM with
+	// an offset) is off to one side of the camera, and maps made for a lens that opens as wide, but straight ahead, left
+	// out what it sees.
+	Vector3 view_corners[4];
+	Vector3 view_axis;
+	real_t view_cos = 1.0;
+	real_t view_nearest = 0.0;
+	real_t view_farthest = 0.0;
+	if (!p_cam_orthogonal) {
+		for (int j = 0; j < 4; j++) {
+			view_corners[j] = Vector3(((j < 2 ? -1.0 : 1.0) + p_cam_projection.columns[2][0]) / p_cam_projection.columns[0][0], ((j & 1 ? -1.0 : 1.0) + p_cam_projection.columns[2][1]) / p_cam_projection.columns[1][1], -1.0);
+			view_axis += view_corners[j].normalized();
+		}
+		view_axis.normalize();
+		for (int j = 0; j < 4; j++) {
+			const real_t length = view_corners[j].length();
+			view_cos = MIN(view_cos, view_axis.dot(view_corners[j]) / length);
+			view_nearest = j == 0 ? length : MIN(view_nearest, length);
+			view_farthest = MAX(view_farthest, length);
+		}
+	}
 
 	// The size of a split's box, and of its texel, comes from the light and from nothing else: half of it is the
 	// split's distance. What follows the lens is how far the split reaches: to the end of the longest slice that fits
@@ -2226,10 +2247,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	int close_map = -1; // the one that is the first split in its small box
 	real_t close_weight = 0.0; // how much it counts, when the first split is drawn in the light's own size too
 	if (!p_cam_orthogonal) {
-		const real_t half_diagonal = Math::tan(Math::deg_to_rad(fov * 0.5)) * Vector2(1.0, 1.0 / aspect).length();
+		const real_t half_diagonal = Math::sqrt(1.0 - view_cos * view_cos) / view_cos;
 		const real_t told_half_diagonal = half_diagonal * p_cam_shadow_lens;
-		auto reach_with = [](real_t p_half_diagonal) -> real_t {
-			return p_half_diagonal < 1.0 ? 2.0 / (1.0 + p_half_diagonal * p_half_diagonal) : 1.0 / p_half_diagonal;
+		const real_t view_depth = view_farthest * view_cos; // (one, when the window is in front of the camera)
+		auto reach_with = [&](real_t p_half_diagonal) -> real_t {
+			return (p_half_diagonal < 1.0 ? 2.0 / (1.0 + p_half_diagonal * p_half_diagonal) : 1.0 / p_half_diagonal) / view_depth;
 		};
 		const real_t reach = reach_with(MAX(half_diagonal, told_half_diagonal));
 		for (int i = 0; i < splits; i++) {
@@ -2298,25 +2320,24 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		const int split = i < splits ? i : 0; // the one this map is of
 		cull.shadows[p_shadow_index].cascades[i].caster_mask = cull.shadows[p_shadow_index].caster_mask & RSG::light_storage->light_directional_get_split_caster_mask(p_instance->base, split);
 
-		// setup a camera matrix for that range!
-		Projection camera_matrix;
-
-		if (p_cam_orthogonal) {
-			Vector2 vp_he = p_cam_projection.get_viewport_half_extents();
-
-			camera_matrix.set_orthogonal(vp_he.y * 2.0, aspect, begins[i], ends[i], false);
-		} else {
-			camera_matrix.set_perspective(fov, aspect, begins[i], ends[i], true);
-		}
-
 		//obtain the frustum endpoints
 
 		Vector3 endpoints[8]; // frustum plane endpoints
 		// In the camera's space first: there the size of an orthogonal view's slice, and with it the size of the
 		// texel, is the same to the last bit wherever the camera is and looks (see DirectionalShadowGrids).
 		Vector3 local_endpoints[8];
-		bool res = camera_matrix.get_endpoints(Transform3D(), local_endpoints);
-		ERR_CONTINUE(!res);
+		if (p_cam_orthogonal) {
+			// setup a camera matrix for that range!
+			Projection camera_matrix;
+			camera_matrix.set_orthogonal(p_cam_projection.get_viewport_half_extents().y * 2.0, p_cam_projection.get_aspect(), begins[i], ends[i], false);
+			bool res = camera_matrix.get_endpoints(Transform3D(), local_endpoints);
+			ERR_CONTINUE(!res);
+		} else {
+			for (int j = 0; j < 4; j++) {
+				local_endpoints[j] = view_corners[j] * ends[i];
+				local_endpoints[j + 4] = view_corners[j] * begins[i];
+			}
+		}
 		for (int j = 0; j < 8; j++) {
 			endpoints[j] = p_cam_transform.xform(local_endpoints[j]);
 		}
@@ -2415,18 +2436,16 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		//camera viewport stuff
 
 		// The box is the one about a sphere that holds the slice, so its size does not change when the camera turns.
-		// The smallest such sphere: its center is on the camera's axis, as far from the corners of the near plane as
+		// The smallest such sphere: its center is on the axis of the view, as far from the corners of the near plane as
 		// from those of the far one, or on the far plane if that is past it (a wide lens, a thin slice). About the
 		// mean of the corners it was up to 15% wider, and the texels with it.
-		const Vector3 &far_corner = local_endpoints[0];
-		const Vector3 &near_corner = local_endpoints[4];
-		center.z = MAX((far_corner.length_squared() - near_corner.length_squared()) / (2.0 * (far_corner.z - near_corner.z)), far_corner.z);
-
 		if (p_cam_orthogonal) {
+			center.z = (begins[i] + ends[i]) * -0.5;
 			for (int j = 0; j < 8; j++) {
 				radius = MAX(radius, center.distance_to(local_endpoints[j]));
 			}
 		} else {
+			center = view_axis * MIN((ends[i] * view_farthest + begins[i] * view_nearest) / (2.0 * view_cos), ends[i] * view_farthest * view_cos);
 			radius = box_radius[i]; // (the sphere about this center that holds the slice is no bigger)
 		}
 		center = p_cam_transform.xform(center);
