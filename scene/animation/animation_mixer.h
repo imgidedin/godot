@@ -339,7 +339,7 @@ protected:
 		LocalVector<TrackCache *> by_track; // nullptr for a track without a target.
 		bool root_motion_marked = false; // TrackCache::root_motion is set in all of them.
 	};
-	AHashMap<Ref<Animation>, AnimationTrackCaches> animation_track_num_to_track_cache;
+	AHashMap<Ref<Animation>, AnimationTrackCaches> animation_track_num_to_track_cache; // Only of those that played (_get_track_caches).
 	HashSet<TrackCache *> playing_caches;
 	Vector<Node *> playing_audio_stream_players;
 
@@ -349,7 +349,7 @@ protected:
 	void _clear_playing_caches();
 	void _init_root_motion_cache();
 	bool _update_caches();
-	void _create_track_num_to_track_cache_for_animation(const Ref<Animation> &p_animation);
+	AnimationTrackCaches &_get_track_caches(const Ref<Animation> &p_animation);
 
 	/* ---- Audio ---- */
 	AudioServer::PlaybackType playback_type;

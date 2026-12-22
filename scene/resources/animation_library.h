@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/templates/rb_map.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/animation.h"
@@ -47,6 +48,19 @@ class AnimationLibrary : public Resource {
 	friend class AnimationMixer; // For faster access.
 	RBMap<StringName, Ref<Animation>, StringName::AlphCompare> animations;
 
+public:
+	// A track that a mixer has to look at to know what the animations of this library move.
+	struct SetupTrack {
+		StringName animation_name; // In this library.
+		Ref<Animation> animation;
+		int track = 0;
+	};
+
+private:
+	mutable Mutex setup_tracks_mutex;
+	mutable Vector<SetupTrack> setup_tracks; // Empty until asked for (get_setup_tracks).
+	void _forget_setup_tracks();
+
 protected:
 	static void _bind_methods();
 
@@ -62,6 +76,8 @@ public:
 	Ref<Animation> get_animation(const StringName &p_name) const;
 	void get_animation_list(LocalVector<StringName> *p_animations) const;
 	int get_animation_list_size() const;
+
+	Vector<SetupTrack> get_setup_tracks() const;
 
 #ifdef TOOLS_ENABLED
 	virtual void get_argument_options(const StringName &p_function, int p_idx, List<String> *r_options) const override;

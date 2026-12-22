@@ -32,6 +32,7 @@
 
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/hash_set.h"
 #include "scene/scene_string_names.h"
 
 bool AnimationLibrary::is_valid_animation_name(const String &p_name) {
@@ -53,11 +54,13 @@ Error AnimationLibrary::add_animation(const StringName &p_name, const Ref<Animat
 	if (animations.has(p_name)) {
 		animations[p_name]->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
 		animations.erase(p_name);
+		_forget_setup_tracks();
 		emit_signal(SNAME("animation_removed"), p_name);
 	}
 
 	animations.insert(p_name, p_animation);
 	animations[p_name]->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_name));
+	_forget_setup_tracks();
 	emit_signal(SNAME("animation_added"), p_name);
 	notify_property_list_changed();
 	return OK;
@@ -68,6 +71,7 @@ void AnimationLibrary::remove_animation(const StringName &p_name) {
 
 	animations[p_name]->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
 	animations.erase(p_name);
+	_forget_setup_tracks();
 	emit_signal(SNAME("animation_removed"), p_name);
 	notify_property_list_changed();
 }
@@ -81,6 +85,7 @@ void AnimationLibrary::rename_animation(const StringName &p_name, const StringNa
 	animations[p_name]->connect_changed(callable_mp(this, &AnimationLibrary::_animation_changed).bind(p_new_name));
 	animations.insert(p_new_name, animations[p_name]);
 	animations.erase(p_name);
+	_forget_setup_tracks();
 	emit_signal(SNAME("animation_renamed"), p_name, p_new_name);
 }
 
@@ -105,7 +110,54 @@ TypedArray<StringName> AnimationLibrary::_get_animation_list() const {
 }
 
 void AnimationLibrary::_animation_changed(const StringName &p_name) {
+	_forget_setup_tracks();
 	emit_signal(SceneStringName(animation_changed), p_name);
+}
+
+void AnimationLibrary::_forget_setup_tracks() {
+	MutexLock lock(setup_tracks_mutex);
+	setup_tracks.clear();
+}
+
+// The tracks a mixer sets its caches up from, in the order of the animations: of the enabled transform and blend
+// shape tracks, the first one of each target and type, because the others would tell it nothing new; of the other
+// types, all of them. Found once and shared by all the mixers that use the library: a character library has tens of
+// thousands of tracks that move the same few hundred targets, and each new character walked them all.
+Vector<AnimationLibrary::SetupTrack> AnimationLibrary::get_setup_tracks() const {
+	MutexLock lock(setup_tracks_mutex);
+	if (!setup_tracks.is_empty()) {
+		return setup_tracks;
+	}
+	HashSet<Animation::TrackCacheID> seen[Animation::TYPE_ANIMATION + 1];
+	for (const KeyValue<StringName, Ref<Animation>> &K : animations) {
+		const LocalVector<Animation::Track *> &tracks = K.value->get_tracks();
+		for (uint32_t i = 0; i < tracks.size(); i++) {
+			const Animation::Track *track = tracks[i];
+			if (!track->enabled) {
+				continue;
+			}
+			switch (track->type) {
+				case Animation::TYPE_POSITION_3D:
+				case Animation::TYPE_ROTATION_3D:
+				case Animation::TYPE_SCALE_3D:
+				case Animation::TYPE_BLEND_SHAPE: {
+					const Animation::TrackCacheID id = track->get_unique_id();
+					if (seen[track->type].has(id)) {
+						continue;
+					}
+					seen[track->type].insert(id);
+				} break;
+				default: {
+				} break;
+			}
+			SetupTrack setup_track;
+			setup_track.animation_name = K.key;
+			setup_track.animation = K.value;
+			setup_track.track = i;
+			setup_tracks.push_back(setup_track);
+		}
+	}
+	return setup_tracks;
 }
 
 void AnimationLibrary::get_animation_list(LocalVector<StringName> *p_animations) const {
@@ -131,6 +183,7 @@ void AnimationLibrary::_set_data(const Dictionary &p_data) {
 		K.value->disconnect_changed(callable_mp(this, &AnimationLibrary::_animation_changed));
 	}
 	animations.clear();
+	_forget_setup_tracks();
 	for (const KeyValue<Variant, Variant> &kv : p_data) {
 		add_animation(kv.key, kv.value);
 	}

@@ -630,13 +630,16 @@ void AnimationMixer::_init_root_motion_cache() {
 	root_motion_scale_accumulator = Vector3(1, 1, 1);
 }
 
-void AnimationMixer::_create_track_num_to_track_cache_for_animation(const Ref<Animation> &p_animation) {
-	if (animation_track_num_to_track_cache.has(p_animation)) {
-		// In AnimationMixer::_update_caches, it retrieves all animations via AnimationMixer::get_animation_list
-		// Since multiple AnimationLibraries can share the same Animation, it is possible that the cache is already created.
-		return;
+// The cache each track of an animation goes to, found the first time the animation is processed: a character has
+// hundreds of animations and plays a few of them. Found for all of them, each new character took longer to enter
+// the scene and kept a pointer per track of every animation.
+AnimationMixer::AnimationTrackCaches &AnimationMixer::_get_track_caches(const Ref<Animation> &p_animation) {
+	AnimationTrackCaches *known = animation_track_num_to_track_cache.getptr(p_animation);
+	if (known) {
+		return *known;
 	}
-	LocalVector<TrackCache *> &track_num_to_track_cache = animation_track_num_to_track_cache.insert_new(p_animation, AnimationTrackCaches())->value.by_track;
+	AnimationTrackCaches &caches = animation_track_num_to_track_cache.insert_new(p_animation, AnimationTrackCaches())->value;
+	LocalVector<TrackCache *> &track_num_to_track_cache = caches.by_track;
 	const LocalVector<Animation::Track *> &tracks = p_animation->get_tracks();
 
 	track_num_to_track_cache.resize(tracks.size());
@@ -648,6 +651,7 @@ void AnimationMixer::_create_track_num_to_track_cache_for_animation(const Ref<An
 			track_num_to_track_cache[i] = *track_ptr;
 		}
 	}
+	return caches;
 }
 
 bool AnimationMixer::_update_caches() {
@@ -659,9 +663,6 @@ bool AnimationMixer::_update_caches() {
 	root_motion_cache.loc = Vector3(0, 0, 0);
 	root_motion_cache.rot = Quaternion(0, 0, 0, 1);
 	root_motion_cache.scale = Vector3(1, 1, 1);
-
-	LocalVector<StringName> sname_list;
-	get_animation_list(&sname_list);
 
 	bool check_path = GLOBAL_GET_CACHED(bool, "animation/warnings/check_invalid_track_paths");
 	bool check_angle_interpolation = GLOBAL_GET_CACHED(bool, "animation/warnings/check_angle_interpolation_type_conflicting");
@@ -691,12 +692,14 @@ bool AnimationMixer::_update_caches() {
 	if (has_reset_anim) {
 		reset_anim = get_animation(SceneStringName(RESET));
 	}
-	for (const StringName &E : sname_list) {
-		const Ref<Animation> &anim = get_animation(E);
-		for (int i = 0; i < anim->get_track_count(); i++) {
-			if (!anim->track_is_enabled(i)) {
-				continue;
-			}
+	for (const AnimationLibraryData &lib : animation_libraries) {
+		for (const AnimationLibrary::SetupTrack &setup_track : lib.library->get_setup_tracks()) {
+			const Ref<Animation> &anim = setup_track.animation;
+			const int i = setup_track.track;
+			auto anim_name = [&]() -> String { // For the messages.
+				const String name = setup_track.animation_name;
+				return lib.name == StringName() ? name : String(lib.name) + "/" + name;
+			};
 			NodePath path = anim->track_get_path(i);
 			(void)path.hash(); // Make sure the cache is valid for faster comparison.
 
@@ -724,7 +727,7 @@ bool AnimationMixer::_update_caches() {
 				Node *child = parent->get_node_and_resource(path, resource, leftover_path);
 				if (!child) {
 					if (check_path) {
-						WARN_PRINT_ED(mixer_name + ": '" + String(E) + "', couldn't resolve track:  '" + String(path) + "'. This warning can be disabled in Project Settings.");
+						WARN_PRINT_ED(mixer_name + ": '" + anim_name() + "', couldn't resolve track:  '" + String(path) + "'. This warning can be disabled in Project Settings.");
 					}
 					continue;
 				}
@@ -735,7 +738,7 @@ bool AnimationMixer::_update_caches() {
 						// If a value track without a key is cached first, the initial value cannot be determined.
 						// It is a corner case, but which may cause problems with blending.
 						if (anim->track_get_key_count(i) == 0) {
-							WARN_VERBOSE(mixer_name + ": '" + String(E) + "', Value Track:  '" + String(path) + "' must have at least one key to cache for blending.");
+							WARN_VERBOSE(mixer_name + ": '" + anim_name() + "', Value Track:  '" + String(path) + "' must have at least one key to cache for blending.");
 							continue;
 						}
 
@@ -780,7 +783,7 @@ bool AnimationMixer::_update_caches() {
 								PropertyInfo prop_info;
 								ClassDB::get_property_info(child->get_class_name(), path.get_concatenated_subnames(), &prop_info);
 								if (prop_info.hint == PROPERTY_HINT_ONESHOT) {
-									WARN_PRINT_ED(vformat("%s: '%s', Value Track: '%s' is oneshot property, but will be continuously updated. Consider setting a value other than ANIMATION_CALLBACK_MODE_DISCRETE_FORCE_CONTINUOUS to AnimationMixer.callback_mode_dominant.", mixer_name, String(E), String(path)));
+									WARN_PRINT_ED(vformat("%s: '%s', Value Track: '%s' is oneshot property, but will be continuously updated. Consider setting a value other than ANIMATION_CALLBACK_MODE_DISCRETE_FORCE_CONTINUOUS to AnimationMixer.callback_mode_dominant.", mixer_name, anim_name(), String(path)));
 								}
 							}
 						}
@@ -792,7 +795,7 @@ bool AnimationMixer::_update_caches() {
 						Node3D *node_3d = Object::cast_to<Node3D>(child);
 
 						if (!node_3d) {
-							ERR_PRINT(mixer_name + ": '" + String(E) + "', transform track does not point to Node3D:  '" + String(path) + "'.");
+							ERR_PRINT(mixer_name + ": '" + anim_name() + "', transform track does not point to Node3D:  '" + String(path) + "'.");
 							continue;
 						}
 
@@ -858,20 +861,20 @@ bool AnimationMixer::_update_caches() {
 					case Animation::TYPE_BLEND_SHAPE: {
 #ifndef _3D_DISABLED
 						if (path.get_subname_count() != 1) {
-							ERR_PRINT(mixer_name + ": '" + String(E) + "', blend shape track does not contain a blend shape subname:  '" + String(path) + "'.");
+							ERR_PRINT(mixer_name + ": '" + anim_name() + "', blend shape track does not contain a blend shape subname:  '" + String(path) + "'.");
 							continue;
 						}
 						MeshInstance3D *mesh_3d = Object::cast_to<MeshInstance3D>(child);
 
 						if (!mesh_3d) {
-							ERR_PRINT(mixer_name + ": '" + String(E) + "', blend shape track does not point to MeshInstance3D:  '" + String(path) + "'.");
+							ERR_PRINT(mixer_name + ": '" + anim_name() + "', blend shape track does not point to MeshInstance3D:  '" + String(path) + "'.");
 							continue;
 						}
 
 						StringName blend_shape_name = path.get_subname(0);
 						int blend_shape_idx = mesh_3d->find_blend_shape_by_name(blend_shape_name);
 						if (blend_shape_idx == -1) {
-							ERR_PRINT(mixer_name + ": '" + String(E) + "', blend shape track points to a non-existing name:  '" + String(blend_shape_name) + "'.");
+							ERR_PRINT(mixer_name + ": '" + anim_name() + "', blend shape track points to a non-existing name:  '" + String(blend_shape_name) + "'.");
 							continue;
 						}
 
@@ -954,12 +957,12 @@ bool AnimationMixer::_update_caches() {
 				bool was_using_angle = track_value->is_using_angle;
 				if (track_src_type == Animation::TYPE_VALUE) {
 					if (track_value->init_value.is_string() && anim->value_track_get_update_mode(i) != Animation::UPDATE_DISCRETE) {
-						WARN_PRINT_ONCE_ED(mixer_name + ": '" + String(E) + "', Value Track: '" + String(path) + "' blends String types. This is an experimental algorithm.");
+						WARN_PRINT_ONCE_ED(mixer_name + ": '" + anim_name() + "', Value Track: '" + String(path) + "' blends String types. This is an experimental algorithm.");
 					}
 					track_value->is_using_angle = track_value->is_using_angle || anim->track_get_interpolation_type(i) == Animation::INTERPOLATION_LINEAR_ANGLE || anim->track_get_interpolation_type(i) == Animation::INTERPOLATION_CUBIC_ANGLE;
 				}
 				if (check_angle_interpolation && (was_using_angle != track_value->is_using_angle)) {
-					WARN_PRINT_ED(mixer_name + ": '" + String(E) + "', Value Track: '" + String(path) + "' has different interpolation types for rotation between some animations which may be blended together. Blending prioritizes angle interpolation, so the blending result uses the shortest path referenced to the initial (RESET animation) value.");
+					WARN_PRINT_ED(mixer_name + ": '" + anim_name() + "', Value Track: '" + String(path) + "' has different interpolation types for rotation between some animations which may be blended together. Blending prioritizes angle interpolation, so the blending result uses the shortest path referenced to the initial (RESET animation) value.");
 				}
 			}
 
@@ -998,10 +1001,6 @@ bool AnimationMixer::_update_caches() {
 	}
 
 	animation_track_num_to_track_cache.clear();
-	for (const StringName &E : sname_list) {
-		const Ref<Animation> &anim = get_animation(E);
-		_create_track_num_to_track_cache_for_animation(anim);
-	}
 
 	track_count = idx;
 
@@ -1238,9 +1237,7 @@ void AnimationMixer::_blend_calc_total_weight() {
 		}
 		Span<real_t> track_weights = ai.playback_info.track_weights != nullptr ? ai.playback_info.track_weights->weights : Span<real_t>();
 
-		AnimationTrackCaches *t_cache = animation_track_num_to_track_cache.getptr(a);
-		ERR_CONTINUE_EDMSG(!t_cache, "No animation in cache.");
-		LocalVector<TrackCache *> &track_num_to_track_cache = t_cache->by_track;
+		LocalVector<TrackCache *> &track_num_to_track_cache = _get_track_caches(a).by_track;
 
 		uint64_t pass_id = ++animation_instance_weight_pass_counter;
 		// Handle wrap (slower but rare).
@@ -1310,16 +1307,15 @@ void AnimationMixer::_blend_process(double p_delta, bool p_update_only) {
 #ifndef _3D_DISABLED
 		bool calc_root = !seeked || is_external_seeking;
 #endif // _3D_DISABLED
-		AnimationTrackCaches *t_cache = animation_track_num_to_track_cache.getptr(a);
-		ERR_CONTINUE_EDMSG(!t_cache, "No animation in cache.");
-		LocalVector<TrackCache *> &track_num_to_track_cache = t_cache->by_track;
+		AnimationTrackCaches &t_cache = _get_track_caches(a);
+		LocalVector<TrackCache *> &track_num_to_track_cache = t_cache.by_track;
 
 		// Without weight, all a visit does is to mark the root motion track, once, and to watch the audio.
-		const bool mark_root_motion = !t_cache->root_motion_marked;
+		const bool mark_root_motion = !t_cache.root_motion_marked;
 		if (!mark_root_motion && !has_audio_tracks && ai.playback_info.track_weights != nullptr && ai.playback_info.track_weights->all_zero) {
 			continue;
 		}
-		t_cache->root_motion_marked = true;
+		t_cache.root_motion_marked = true;
 
 		const LocalVector<Animation::Track *> &tracks = a->get_tracks();
 		Animation::Track *const *tracks_ptr = tracks.ptr();
@@ -2549,8 +2545,6 @@ void AnimationMixer::capture(const StringName &p_name, double p_duration, Tween:
 	}
 	if (!is_valid) {
 		capture_cache.clear();
-	} else {
-		_create_track_num_to_track_cache_for_animation(capture_cache.animation);
 	}
 }
 
