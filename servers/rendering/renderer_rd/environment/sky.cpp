@@ -1270,6 +1270,13 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 
 	int max_processing_layer = sky_use_octmap_array ? sky->reflection.layers.size() : sky->reflection.layers[0].mipmaps.size();
 
+	// The octmap is one for all the views of this sky, and one update per frame is enough. Without this, a second view drawn in the same
+	// frame (a mirror, a phone screen) would redraw it whole just for being somewhere else, and so would the main view after it.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (sky->radiance_frame == frame) {
+		return;
+	}
+
 	// Update radiance octmap
 	if (sky->reflection.dirty && (sky->processing_layer >= max_processing_layer || update_single_frame)) {
 		Projection cm;
@@ -1354,6 +1361,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 		}
 		sky->baked_exposure = p_luminance_multiplier;
 		sky->reflection.dirty = false;
+		sky->radiance_frame = frame;
 
 	} else {
 		if (sky_mode == RSE::SKY_MODE_INCREMENTAL && sky->processing_layer < max_processing_layer) {
@@ -1364,6 +1372,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 			}
 
 			sky->processing_layer++;
+			sky->radiance_frame = frame;
 		}
 	}
 }
@@ -1599,6 +1608,7 @@ void SkyRD::update_dirty_skys() {
 
 		sky->reflection.dirty = true;
 		sky->processing_layer = 0;
+		sky->radiance_frame = UINT64_MAX; // A new octmap has nothing in it yet, not even in the frame the old one was updated.
 
 		Sky *next = sky->dirty_list;
 		sky->dirty_list = nullptr;

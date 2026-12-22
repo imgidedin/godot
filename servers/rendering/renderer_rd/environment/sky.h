@@ -273,6 +273,7 @@ public:
 		SkyMaterialData *prev_material = nullptr;
 		Vector3 prev_position;
 		float prev_time;
+		uint64_t radiance_frame = UINT64_MAX; // The last frame in which the radiance octmap was redrawn or went one layer ahead.
 
 		void free();
 
