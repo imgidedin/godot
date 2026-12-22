@@ -497,6 +497,9 @@ RID RendererSceneCull::scenario_get_environment(RID p_scenario) {
 void RendererSceneCull::scenario_remove_viewport_visibility_mask(RID p_scenario, RID p_viewport) {
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
+	for (Instance *E : scenario->directional_lights) {
+		static_cast<InstanceLightData *>(E->base_data)->shadow_grids.erase(p_viewport);
+	}
 	if (!scenario->viewport_visibility_masks.has(p_viewport)) {
 		return;
 	}
@@ -849,6 +852,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 				if (light->D) {
 					instance->scenario->directional_lights.erase(light->D);
 					light->D = nullptr;
+					light->shadow_grids.clear();
 				}
 			} break;
 			case RSE::INSTANCE_REFLECTION_PROBE: {
@@ -2151,7 +2155,7 @@ void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance)
 	geom->geometry_instance->set_lightmap_capture(p_instance->lightmap_sh.ptr());
 }
 
-void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
+void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect) {
 	// For later tight culling, the light culler needs to know the details of the directional light.
 	light_culler->prepare_directional_light(p_instance, p_shadow_index);
 
@@ -2219,6 +2223,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	light->cascade_cache_layout = layout;
 	light->cascade_cache_texture = texture_size;
 	light->cascade_cache_atlas = RSG::light_storage->directional_shadow_get_version();
+	DirectionalShadowGrids &grids = light->shadow_grids[p_viewport];
 	int turn = use_cache ? cache_from + int(light->cascade_turn++ % uint32_t(MAX(splits - cache_from, 2))) : -1; // (one kept split alone: every other frame)
 
 	for (int i = 0; i < splits; i++) {
@@ -2243,7 +2248,7 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		Vector3 endpoints[8]; // frustum plane endpoints
 		// In the camera's space first: there the size of the slice, and with it the size of the texel, is the
-		// same to the last bit wherever the camera is and looks (see DirectionalShadowGrid).
+		// same to the last bit wherever the camera is and looks (see DirectionalShadowGrids).
 		Vector3 local_endpoints[8];
 		bool res = camera_matrix.get_endpoints(Transform3D(), local_endpoints);
 		ERR_CONTINUE(!res);
@@ -2407,14 +2412,15 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 			// The box moves by whole cells (two texels) of the split's grid: that is what stabilizes the shadow
 			// (its jaggies do not move with the camera), at the cost of some wasted resolution. The cells are
-			// counted from the grid's pivot (see DirectionalShadowGrid).
+			// counted from the grid's pivot (see DirectionalShadowGrids).
 			const real_t unit = half_size * 4.0 / texture_size;
-			DirectionalShadowGrid &grid = light->shadow_grid[i];
-			if (grid.unit != unit) {
-				// By where the slice is and nothing else: cameras that draw this light in turns, each with its own
-				// size of cell, find their own grid again every time, and none moves the grid of another.
+			DirectionalShadowGrids::Grid &grid = grids.split[i];
+			// Near its pivot no edge jumps; a slice far from it is the first one, or a cut to another place, and no
+			// edge of before is in view. (Written so that a pivot that is not finite, left by a camera that was
+			// nowhere for a frame, counts as far: it would stay so forever.)
+			if (grid.unit != unit || !(center.distance_squared_to(grid.pivot) < radius * radius * 4.0)) {
 				grid.unit = unit;
-				grid.pivot = center.snapped(Vector3(radius, radius, radius));
+				grid.pivot = center;
 			}
 			Vector3 to_center = center - grid.pivot;
 			box_center = grid.pivot + (x_vec * (Math::round(x_vec.dot(to_center) / unit) * unit) + y_vec * (Math::round(y_vec.dot(to_center) / unit) * unit) + z_vec * z_vec.dot(to_center));
@@ -3530,7 +3536,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		directional_shadow_lights = lights_with_shadow.size();
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_viewport, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
 	}
 

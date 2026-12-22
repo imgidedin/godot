@@ -732,15 +732,19 @@ public:
 		}
 	};
 
-	// The texel grid of a directional split. A split samples the world at the points of a grid in the light's
-	// plane, and the edge of a shadow only stands still while the grid does. Held to the origin of the world,
-	// the grid turned about it with the light: 1.5 km away, a light that turns 0.0004 degrees per frame (a
-	// 4 hour day) dragged it 11 mm per frame, and every edge was sampled again at other points, with the
-	// camera still. So it is held to a point of its own, near the split's slice, and turns about that one;
+	// The texel grids of a directional light's splits, for one viewport. A split samples the world at the points
+	// of a grid in the light's plane, and the edge of a shadow only stands still while the grid does. Held to the
+	// origin of the world, the grid turned about it with the light: 1.5 km away, a light that turns 0.0004 degrees
+	// per frame (a 4 hour day) dragged it 11 mm per frame, and every edge was sampled again at other points, with
+	// the camera still. So it is held to a point of its own, near the split's slice, and turns about that one;
 	// when the slice moves away, the point follows it by whole cells, which leaves the grid where it was.
-	struct DirectionalShadowGrid {
-		real_t unit = 0; // the size of the cell it was placed for: another size is another camera, or another lens
-		Vector3 pivot;
+	// Each viewport has its own: a second camera that draws the same light would take the grids to where it is,
+	// and every edge the first one sees would be sampled again at other points when it draws next.
+	struct DirectionalShadowGrids {
+		struct Grid {
+			real_t unit = 0; // the size of the cell it was placed for: another size is another lens
+			Vector3 pivot;
+		} split[4];
 	};
 
 	struct InstanceLightData : public InstanceBaseData {
@@ -759,7 +763,9 @@ public:
 		uint32_t max_sdfgi_cascade = 2;
 		uint32_t cull_mask = 0xFFFFFFFF;
 
-		DirectionalShadowGrid shadow_grid[4]; // directional: where the texel grid of each split is held
+		// directional: where the texel grids are held, by viewport (RID() for the reflection probes). A viewport
+		// goes when it leaves the world (scenario_remove_viewport_visibility_mask); all go with the light
+		HashMap<RID, DirectionalShadowGrids> shadow_grids;
 
 		// directional: the kept splits (DirectionalLight3D.set_split_cache)
 		DirectionalCascadeCache cascade_cache[4];
@@ -1166,7 +1172,7 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
-	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
