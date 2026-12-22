@@ -94,12 +94,20 @@ void RenderGeometryInstanceBase::set_layer_mask(uint32_t p_layer_mask) {
 }
 
 void RenderGeometryInstanceBase::set_fade_range(bool p_enable_near, float p_near_begin, float p_near_end, bool p_enable_far, float p_far_begin, float p_far_end) {
+	const bool starts_fading = (p_enable_near || p_enable_far) && !fade_near && !fade_far;
+
 	fade_near = p_enable_near;
 	fade_near_begin = p_near_begin;
 	fade_near_end = p_near_end;
 	fade_far = p_enable_far;
 	fade_far_begin = p_far_begin;
 	fade_far_end = p_far_end;
+
+	if (starts_fading) {
+		// While it fades it's drawn in the transparent pass. The pipelines for it are requested with the surfaces, and those of
+		// an instance that was hidden until now were set up without the fade: the range only reaches it once it's visible.
+		_mark_dirty();
+	}
 }
 
 void RenderGeometryInstanceBase::set_parent_fade_alpha(float p_alpha) {
