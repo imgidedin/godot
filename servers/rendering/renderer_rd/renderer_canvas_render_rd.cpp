@@ -1574,12 +1574,17 @@ void RendererCanvasRenderRD::CanvasShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["texture_sdf_normal"] = &uses_sdf;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 
-	actions.uniforms = &uniforms;
+	HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> gen_uniforms;
+	actions.uniforms = &gen_uniforms;
 
 	RendererCanvasRenderRD *canvas_singleton = static_cast<RendererCanvasRenderRD *>(RendererCanvasRender::singleton);
-	MutexLock lock(canvas_singleton->shader.mutex);
 
+	// Outside of the shader mutex: the render thread takes it to update the materials and to count the pipelines.
 	Error err = canvas_singleton->shader.compiler.compile(RSE::SHADER_CANVAS_ITEM, p_code, &actions, path, gen_code);
+
+	MutexLock lock(canvas_singleton->shader.mutex);
+	uniforms = std::move(gen_uniforms);
+
 	if (err != OK) {
 		if (version.is_valid()) {
 			canvas_singleton->shader.canvas_shader.version_free(version);

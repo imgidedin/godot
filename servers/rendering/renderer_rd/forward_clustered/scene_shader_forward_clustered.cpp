@@ -170,13 +170,11 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 	actions.stencil_reference = &stencil_referencei;
 
-	actions.uniforms = &uniforms;
+	HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> gen_uniforms;
+	actions.uniforms = &gen_uniforms;
 
-	Error err = OK;
-	{
-		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
-		err = SceneShaderForwardClustered::singleton->compiler.compile(RSE::SHADER_SPATIAL, p_code, &actions, path, gen_code);
-	}
+	// Outside of the singleton mutex: the render thread takes it to update the materials and to count the pipelines.
+	Error err = SceneShaderForwardClustered::singleton->compiler.compile(RSE::SHADER_SPATIAL, p_code, &actions, path, gen_code);
 
 	if (err != OK) {
 		if (version.is_valid()) {
@@ -235,9 +233,13 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 #endif
 	SceneShaderForwardClustered::singleton->shader.version_set_code(version, gen_code.code, gen_code.uniforms, gen_code.stage_globals[ShaderCompiler::STAGE_VERTEX], gen_code.stage_globals[ShaderCompiler::STAGE_FRAGMENT], gen_code.defines);
 
-	ubo_size = gen_code.uniform_total_size;
-	ubo_offsets = gen_code.uniform_offsets;
-	texture_uniforms = gen_code.texture_uniforms;
+	{
+		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
+		uniforms = std::move(gen_uniforms);
+		ubo_size = gen_code.uniform_total_size;
+		ubo_offsets = gen_code.uniform_offsets;
+		texture_uniforms = gen_code.texture_uniforms;
+	}
 
 	pipeline_hash_map.clear_pipelines();
 

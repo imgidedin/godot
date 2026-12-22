@@ -166,10 +166,14 @@ void SceneShaderForwardMobile::ShaderData::set_code(const String &p_code) {
 
 	actions.stencil_reference = &stencil_referencei;
 
-	actions.uniforms = &uniforms;
+	HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> gen_uniforms;
+	actions.uniforms = &gen_uniforms;
+
+	// Outside of the singleton mutex: the render thread takes it to update the materials and to count the pipelines.
+	Error err = SceneShaderForwardMobile::singleton->compiler.compile(RSE::SHADER_SPATIAL, p_code, &actions, path, gen_code);
 
 	MutexLock lock(SceneShaderForwardMobile::singleton_mutex);
-	Error err = SceneShaderForwardMobile::singleton->compiler.compile(RSE::SHADER_SPATIAL, p_code, &actions, path, gen_code);
+	uniforms = std::move(gen_uniforms);
 
 	if (err != OK) {
 		if (version.is_valid()) {

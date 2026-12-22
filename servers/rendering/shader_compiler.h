@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/mutex.h"
 #include "core/templates/pair.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/shader_language.h"
@@ -112,6 +113,10 @@ public:
 	};
 
 private:
+	// Shaders are translated in any thread, and everything below belongs to the translation in course. It takes tens of
+	// ms on a long shader: nothing a frame needs can be under this lock.
+	Mutex mutex;
+
 	ShaderLanguage parser;
 
 	String _get_sampler_name(ShaderLanguage::TextureFilter p_filter, ShaderLanguage::TextureRepeat p_repeat);
