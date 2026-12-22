@@ -161,6 +161,12 @@ void RendererSceneCull::camera_set_shadow_focus_distance(RID p_camera, float p_d
 	camera->shadow_focus_distance = p_distance;
 }
 
+void RendererSceneCull::camera_set_shadow_fov(RID p_camera, float p_fov) {
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	ERR_FAIL_NULL(camera);
+	camera->shadow_fov = p_fov;
+}
+
 bool RendererSceneCull::is_camera(RID p_camera) const {
 	return camera_owner.owns(p_camera);
 }
@@ -2161,7 +2167,7 @@ void RendererSceneCull::_update_instance_lightmap_captures(Instance *p_instance)
 	geom->geometry_instance->set_lightmap_capture(p_instance->lightmap_sh.ptr());
 }
 
-void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_cam_focus) {
+void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_cam_focus, real_t p_cam_shadow_lens) {
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
 	Transform3D light_transform = p_instance->transform;
@@ -2211,13 +2217,19 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	// split's distance. What follows the lens is how far the split reaches: to the end of the longest slice that fits
 	// in the sphere the box is about (the smallest one, below, of a slice that starts at the camera). Sized by the lens,
 	// the box took its texels elsewhere, and every edge with them, at each step of a zoom. And what is as big on the
-	// screen gets the same shadow: a lens that sees half as wide has the same texels twice as far.
+	// screen gets the same shadow: a lens that sees half as wide has the same texels twice as far. The lens is the one the
+	// camera tells (Camera3D.shadow_fov): when it narrows its own for a moment, a hit or a cut, nothing here changes. When
+	// it widens it, the splits get shorter: past there the corners of the view are out of the box.
 	real_t box_radius[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES] = {};
 	int close_map = -1; // the one that is the first split in its small box
 	real_t close_weight = 0.0; // how much it counts, when the first split is drawn in the light's own size too
 	if (!p_cam_orthogonal) {
 		const real_t half_diagonal = Math::tan(Math::deg_to_rad(fov * 0.5)) * Vector2(1.0, 1.0 / aspect).length();
-		const real_t reach = half_diagonal < 1.0 ? 2.0 / (1.0 + half_diagonal * half_diagonal) : 1.0 / half_diagonal;
+		const real_t told_half_diagonal = half_diagonal * p_cam_shadow_lens;
+		auto reach_with = [](real_t p_half_diagonal) -> real_t {
+			return p_half_diagonal < 1.0 ? 2.0 / (1.0 + p_half_diagonal * p_half_diagonal) : 1.0 / p_half_diagonal;
+		};
+		const real_t reach = reach_with(MAX(half_diagonal, told_half_diagonal));
 		for (int i = 0; i < splits; i++) {
 			box_radius[i] = ends[i];
 			ends[i] = MIN(ends[i] * reach, max_distance);
@@ -2233,13 +2245,12 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		// still when the camera does, and there is nothing to remember from one frame to the next.
 		const real_t close_split = RSG::light_storage->light_directional_get_close_split(p_instance->base);
 		if (close_split > 0.0 && overlap && splits > 1 && close_split < box_radius[0]) {
-			const real_t close_end = close_split * reach;
-			const real_t weight = CLAMP(9.0 - 10.0 * p_cam_focus / close_end, 0.0, 1.0); // 1 up to 0.8 of its reach, 0 from 0.9 on
+			const real_t weight = CLAMP(9.0 - 10.0 * p_cam_focus / (close_split * reach_with(told_half_diagonal)), 0.0, 1.0); // 1 up to 0.8 of its reach, 0 from 0.9 on
 			if (weight > 0.0) {
 				close_map = weight < 1.0 ? maps++ : 0;
 				close_weight = weight < 1.0 ? weight : 0.0;
 				box_radius[close_map] = close_split;
-				ends[close_map] = close_end;
+				ends[close_map] = close_split * reach;
 			}
 		}
 	}
@@ -2906,6 +2917,9 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 
 		camera_data.set_camera(transform, projection, is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
 		camera_data.shadow_focus_distance = camera->shadow_focus_distance;
+		if (camera->shadow_fov > 0.0 && camera->type == Camera::PERSPECTIVE) {
+			camera_data.shadow_lens = Math::tan(Math::deg_to_rad(camera->shadow_fov * 0.5)) / Math::tan(Math::deg_to_rad(camera->fov * 0.5));
+		}
 #ifndef XR_DISABLED
 	} else {
 		XRServer *xr_server = XRServer::get_singleton();
@@ -3589,7 +3603,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		directional_shadow_lights = lights_with_shadow.size();
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_viewport, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_camera_data->shadow_focus_distance);
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_viewport, p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, p_camera_data->shadow_focus_distance, p_camera_data->shadow_lens);
 		}
 	}
 

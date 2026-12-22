@@ -75,6 +75,7 @@ private:
 	real_t h_offset = 0.0;
 	KeepAspect keep_aspect = KEEP_HEIGHT;
 	real_t shadow_focus_distance = 0.0;
+	real_t shadow_fov = 0.0;
 
 	RID camera;
 	RID scenario_id;
@@ -198,6 +199,9 @@ public:
 
 	void set_shadow_focus_distance(real_t p_distance);
 	real_t get_shadow_focus_distance() const;
+
+	void set_shadow_fov(real_t p_fov);
+	real_t get_shadow_fov() const;
 
 	void set_v_offset(real_t p_offset);
 	real_t get_v_offset() const;

@@ -723,6 +723,7 @@ public:
 	FUNC2(camera_set_compositor, RID, RID)
 	FUNC2(camera_set_use_vertical_aspect, RID, bool)
 	FUNC2(camera_set_shadow_focus_distance, RID, float)
+	FUNC2(camera_set_shadow_fov, RID, float)
 
 	/* OCCLUDER */
 	FUNCRIDSPLIT(occluder)

@@ -621,6 +621,20 @@ real_t Camera3D::get_shadow_focus_distance() const {
 	return shadow_focus_distance;
 }
 
+// The lens (degrees, as `fov`) that says how far the shadow splits of a directional light reach. A camera that narrows its
+// own for a moment (a hit, a cut) tells here the one it comes back to, and the shadows do not change. 0: its own, always.
+void Camera3D::set_shadow_fov(real_t p_fov) {
+	if (shadow_fov == p_fov) {
+		return;
+	}
+	shadow_fov = p_fov;
+	RenderingServer::get_singleton()->camera_set_shadow_fov(camera, p_fov);
+}
+
+real_t Camera3D::get_shadow_fov() const {
+	return shadow_fov;
+}
+
 void Camera3D::set_doppler_tracking(DopplerTracking p_tracking) {
 	if (doppler_tracking == p_tracking) {
 		return;
@@ -684,6 +698,8 @@ void Camera3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_keep_aspect_mode"), &Camera3D::get_keep_aspect_mode);
 	ClassDB::bind_method(D_METHOD("set_shadow_focus_distance", "distance"), &Camera3D::set_shadow_focus_distance);
 	ClassDB::bind_method(D_METHOD("get_shadow_focus_distance"), &Camera3D::get_shadow_focus_distance);
+	ClassDB::bind_method(D_METHOD("set_shadow_fov", "fov"), &Camera3D::set_shadow_fov);
+	ClassDB::bind_method(D_METHOD("get_shadow_fov"), &Camera3D::get_shadow_fov);
 	ClassDB::bind_method(D_METHOD("set_doppler_tracking", "mode"), &Camera3D::set_doppler_tracking);
 	ClassDB::bind_method(D_METHOD("get_doppler_tracking"), &Camera3D::get_doppler_tracking);
 	ClassDB::bind_method(D_METHOD("get_frustum"), &Camera3D::_get_frustum);
@@ -714,6 +730,7 @@ void Camera3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "near", PROPERTY_HINT_RANGE, "0.001,10,0.001,or_greater,exp,suffix:m"), "set_near", "get_near");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "far", PROPERTY_HINT_RANGE, "0.01,4000,0.01,or_greater,exp,suffix:m"), "set_far", "get_far");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shadow_focus_distance", PROPERTY_HINT_RANGE, "0,100,0.01,or_greater,suffix:m"), "set_shadow_focus_distance", "get_shadow_focus_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "shadow_fov", PROPERTY_HINT_RANGE, "0,179,0.1,degrees"), "set_shadow_fov", "get_shadow_fov");
 
 	BIND_ENUM_CONSTANT(PROJECTION_PERSPECTIVE);
 	BIND_ENUM_CONSTANT(PROJECTION_ORTHOGONAL);

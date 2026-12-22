@@ -2854,6 +2854,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("camera_set_compositor", "camera", "compositor"), &RenderingServer::camera_set_compositor);
 	ClassDB::bind_method(D_METHOD("camera_set_use_vertical_aspect", "camera", "enable"), &RenderingServer::camera_set_use_vertical_aspect);
 	ClassDB::bind_method(D_METHOD("camera_set_shadow_focus_distance", "camera", "distance"), &RenderingServer::camera_set_shadow_focus_distance);
+	ClassDB::bind_method(D_METHOD("camera_set_shadow_fov", "camera", "fov"), &RenderingServer::camera_set_shadow_fov);
 
 	/* VIEWPORT */
 

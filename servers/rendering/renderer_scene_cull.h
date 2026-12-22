@@ -85,6 +85,7 @@ public:
 		uint32_t visible_layers;
 		bool vaspect;
 		float shadow_focus_distance; // how far what it looks at ends (0: not told)
+		float shadow_fov; // the lens that says how far the shadow splits reach (0: `fov`)
 		RID env;
 		RID attributes;
 		RID compositor;
@@ -101,6 +102,7 @@ public:
 			offset = Vector2();
 			vaspect = false;
 			shadow_focus_distance = 0.0;
+			shadow_fov = 0.0;
 		}
 	};
 
@@ -119,6 +121,7 @@ public:
 	virtual void camera_set_compositor(RID p_camera, RID p_compositor);
 	virtual void camera_set_use_vertical_aspect(RID p_camera, bool p_enable);
 	virtual void camera_set_shadow_focus_distance(RID p_camera, float p_distance);
+	virtual void camera_set_shadow_fov(RID p_camera, float p_fov);
 	virtual bool is_camera(RID p_camera) const;
 
 	/* OCCLUDER API */
@@ -1178,7 +1181,7 @@ public:
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;
 	void _unpair_instance(Instance *p_instance);
 
-	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_cam_focus);
+	void _light_instance_setup_directional_shadow(int p_shadow_index, Instance *p_instance, RID p_viewport, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, real_t p_cam_focus, real_t p_cam_shadow_lens);
 
 	_FORCE_INLINE_ bool _light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers = 0xFFFFFF);
 
