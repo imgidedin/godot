@@ -72,9 +72,13 @@ void *Memory::realloc_aligned_static(void *p_memory, size_t p_bytes, size_t p_pr
 	}
 
 	void *ret = alloc_aligned_static(p_bytes, p_alignment);
-	if (ret) {
-		memcpy(ret, p_memory, p_prev_bytes);
+	if (ret == nullptr) {
+		// Like realloc(), the previous block is still valid (and the caller's to free) when there's no memory for the new one.
+		return nullptr;
 	}
+
+	// The new block may be the smaller one.
+	memcpy(ret, p_memory, MIN(p_bytes, p_prev_bytes));
 	free_aligned_static(p_memory);
 	return ret;
 }
