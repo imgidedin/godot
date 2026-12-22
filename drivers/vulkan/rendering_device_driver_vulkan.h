@@ -230,9 +230,12 @@ private:
 	/****************/
 
 	VmaAllocator allocator = nullptr;
-	HashMap<uint32_t, VmaPool> small_allocs_pools;
+	// By memory type: one for linear resources (buffers, linear images) and another for optimal images. In a single pool,
+	// neighbors of different kinds have to be a bufferImageGranularity apart, and the gaps this leaves are of no use to
+	// anything, yet every allocation searches through all of them.
+	HashMap<uint32_t, VmaPool> small_allocs_pools[2];
 
-	VmaPool _find_or_create_small_allocs_pool(uint32_t p_mem_type_index);
+	VmaPool _find_or_create_small_allocs_pool(uint32_t p_mem_type_index, bool p_optimal_image);
 
 private:
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)

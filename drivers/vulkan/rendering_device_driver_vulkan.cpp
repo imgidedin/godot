@@ -2068,16 +2068,17 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 
 static const uint32_t SMALL_ALLOCATION_MAX_SIZE = 4096;
 
-VmaPool RenderingDeviceDriverVulkan::_find_or_create_small_allocs_pool(uint32_t p_mem_type_index) {
-	if (small_allocs_pools.has(p_mem_type_index)) {
-		return small_allocs_pools[p_mem_type_index];
+VmaPool RenderingDeviceDriverVulkan::_find_or_create_small_allocs_pool(uint32_t p_mem_type_index, bool p_optimal_image) {
+	HashMap<uint32_t, VmaPool> &pools = small_allocs_pools[p_optimal_image];
+	if (pools.has(p_mem_type_index)) {
+		return pools[p_mem_type_index];
 	}
 
 	print_verbose("Creating VMA small objects pool for memory type index " + itos(p_mem_type_index));
 
 	VmaPoolCreateInfo pci = {};
 	pci.memoryTypeIndex = p_mem_type_index;
-	pci.flags = 0;
+	pci.flags = VMA_POOL_CREATE_IGNORE_BUFFER_IMAGE_GRANULARITY_BIT; // All of its resources are of the same kind.
 	pci.blockSize = 0;
 	pci.minBlockCount = 0;
 	pci.maxBlockCount = SIZE_MAX;
@@ -2086,7 +2087,7 @@ VmaPool RenderingDeviceDriverVulkan::_find_or_create_small_allocs_pool(uint32_t 
 	pci.pMemoryAllocateNext = nullptr;
 	VmaPool pool = VK_NULL_HANDLE;
 	VkResult res = vmaCreatePool(allocator, &pci, &pool);
-	small_allocs_pools[p_mem_type_index] = pool; // Don't try to create it again if failed the first time.
+	pools[p_mem_type_index] = pool; // Don't try to create it again if failed the first time.
 	ERR_FAIL_COND_V_MSG(res, pool, vformat("Couldn't create Vulkan memory allocator pool (VkResult error %d)", res));
 
 	return pool;
@@ -2170,7 +2171,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 			if (p_size <= SMALL_ALLOCATION_MAX_SIZE) {
 				uint32_t mem_type_index = 0;
 				vmaFindMemoryTypeIndexForBufferInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
-				alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index);
+				alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index, false);
 			}
 		} break;
 	}
@@ -2523,7 +2524,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	if (image_size <= SMALL_ALLOCATION_MAX_SIZE) {
 		uint32_t mem_type_index = 0;
 		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
-		alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index);
+		alloc_create_info.pool = _find_or_create_small_allocs_pool(mem_type_index, create_info.tiling == VK_IMAGE_TILING_OPTIMAL);
 	}
 
 	// Create.
@@ -8422,10 +8423,12 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	}
 #endif
 
-	while (small_allocs_pools.size()) {
-		HashMap<uint32_t, VmaPool>::Iterator E = small_allocs_pools.begin();
-		vmaDestroyPool(allocator, E->value);
-		small_allocs_pools.remove(E);
+	for (HashMap<uint32_t, VmaPool> &pools : small_allocs_pools) {
+		while (pools.size()) {
+			HashMap<uint32_t, VmaPool>::Iterator E = pools.begin();
+			vmaDestroyPool(allocator, E->value);
+			pools.remove(E);
+		}
 	}
 	vmaDestroyAllocator(allocator);
 
