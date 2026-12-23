@@ -8751,18 +8751,25 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 // The pipelines that were compiled ahead for this same device and version of the driver (the only ones that can use
 // them), in a file like the one of the user: res://.godot/vulkan, next to res://.godot/shader_cache.
 void RenderingDevice::_add_read_only_pipeline_cache() {
-	Ref<FileAccess> f = FileAccess::open(String("res://.godot/vulkan").path_join(pipeline_cache_file_path.get_file()), FileAccess::READ);
+	Error error = OK;
+	Ref<FileAccess> f = FileAccess::open(String("res://.godot/vulkan").path_join(pipeline_cache_file_path.get_file()), FileAccess::READ, &error);
+	if (error == ERR_FILE_NOT_FOUND) {
+		return;
+	}
+	// (One that is there and isn't used warns: everything works without it, but its pipelines compile again.)
 	if (f.is_null()) {
+		WARN_PRINT(vformat("The read-only PSO cache of the project can't be opened (error %d), maybe it's in use by another program: not used.", error));
 		return;
 	}
 	// (The start first: after an update of the driver, hundreds of megabytes aren't read for nothing.)
 	const Vector<uint8_t> header = f->get_buffer(RDD::PIPELINE_CACHE_HEADER_MAX_SIZE);
 	if (!driver->pipeline_cache_is_compatible(header)) {
-		print_verbose("The read-only PSO cache of the project is of another device, or of another version of its driver: not used.");
+		WARN_PRINT("The read-only PSO cache of the project is of another device, or of another version of its driver: not used.");
 		return;
 	}
 	f->seek(0);
 	if (!driver->pipeline_cache_add_read_only(f->get_buffer(f->get_length()))) {
+		WARN_PRINT("The read-only PSO cache of the project is damaged, or this driver can't use one: not used.");
 		return;
 	}
 	print_verbose(vformat("Read-only PSO cache (%.1f MiB)", f->get_length() / (1024.0f * 1024.0f)));
