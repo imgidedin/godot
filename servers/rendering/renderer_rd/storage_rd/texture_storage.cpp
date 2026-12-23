@@ -32,11 +32,13 @@
 #include "core/profiling/profiling.h"
 
 #include "core/config/engine.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 using namespace RendererRD;
@@ -1318,8 +1320,19 @@ void TextureStorage::texture_proxy_initialize(RID p_texture, RID p_base) {
 	tex->proxies.push_back(p_texture);
 }
 
+// The drawable texture's starting color, cleared on the render thread (RD::texture_clear only runs there). Queued by
+// texture_drawable_initialize before the texture is returned, so it runs before anything that uses the texture.
+static void _drawable_clear(RID p_rd_texture, const Color &p_color, uint32_t p_mipmaps) {
+	if (RD::get_singleton()->texture_is_valid(p_rd_texture)) {
+		RD::get_singleton()->texture_clear(p_rd_texture, p_color, 0, p_mipmaps, 0, 1);
+	}
+}
+
 void TextureStorage::texture_drawable_initialize(RID p_texture, int p_width, int p_height, RSE::TextureDrawableFormat p_format, const Color &p_color, bool p_with_mipmaps) {
-	// Near identical to  Texture_2D_initialize, Generates an empty white image based on parameters
+	// Near identical to texture_2d_initialize, but the texture starts as p_color: it is created without data and
+	// cleared on the GPU, instead of filling an image of the whole texture (and its mipmaps) on the CPU and sending
+	// it. The sent copy went through a transfer worker, whose staging buffer grows to the largest transfer and is
+	// kept (a 4352x4352 RGBA8 or 2176x2176 RGBAF texture held 128 MB of RAM in it for the whole game).
 
 	// GUARDRAIL: Bad Widths/Heights
 	ERR_FAIL_COND_MSG(p_width <= 0 || p_height <= 0, "Drawable Texture Width or Height cannot be less than 1.");
@@ -1343,11 +1356,13 @@ void TextureStorage::texture_drawable_initialize(RID p_texture, int p_width, int
 			format = Image::FORMAT_RGBA8;
 	}
 
-	Ref<Image> image = Image::create_empty(p_width, p_height, p_with_mipmaps, format);
-	image->fill(p_color);
+	// One pixel of the format, filled as Image::fill does (it truncates to 8 bits, the GPU clear would round): read
+	// back, it is the clear color that gives the same bytes in every texel and mipmap.
+	Ref<Image> pixel = Image::create_empty(1, 1, false, format);
+	pixel->fill(p_color);
 	TextureToRDFormat ret_format;
 
-	Ref<Image> valid_image = _validate_texture_format(image, ret_format);
+	_validate_texture_format(pixel, ret_format);
 	Texture texture;
 
 	texture.type = TextureStorage::TYPE_2D;
@@ -1355,10 +1370,10 @@ void TextureStorage::texture_drawable_initialize(RID p_texture, int p_width, int
 	texture.width = p_width;
 	texture.height = p_height;
 	texture.layers = 1;
-	texture.mipmaps = image->get_mipmap_count() + 1;
+	texture.mipmaps = p_with_mipmaps ? Image::get_image_required_mipmaps(p_width, p_height, format) + 1 : 1;
 	texture.depth = 1;
-	texture.format = image->get_format();
-	texture.validated_format = image->get_format();
+	texture.format = format;
+	texture.validated_format = format;
 	texture.drawable_type = p_format;
 
 	texture.rd_type = RD::TEXTURE_TYPE_2D;
@@ -1377,7 +1392,7 @@ void TextureStorage::texture_drawable_initialize(RID p_texture, int p_width, int
 		rd_format.texture_type = texture.rd_type;
 		rd_format.samples = RD::TEXTURE_SAMPLES_1;
 		// The Color Attachment Usage bit here is what differentiates a DrawableTexture from a regular Texture2D
-		rd_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+		rd_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 		if (texture.rd_format_srgb != RD::DATA_FORMAT_MAX) {
 			rd_format.shareable_formats.push_back(texture.rd_format);
 			rd_format.shareable_formats.push_back(texture.rd_format_srgb);
@@ -1390,11 +1405,10 @@ void TextureStorage::texture_drawable_initialize(RID p_texture, int p_width, int
 		rd_view.swizzle_a = ret_format.swizzle_a;
 	}
 
-	Vector<uint8_t> data = image->get_data(); //use image data
-	Vector<Vector<uint8_t>> data_slices;
-	data_slices.push_back(data);
-	texture.rd_texture = RD::get_singleton()->texture_create(rd_format, rd_view, data_slices);
+	texture.rd_texture = RD::get_singleton()->texture_create(rd_format, rd_view);
 	ERR_FAIL_COND(texture.rd_texture.is_null());
+	// (cleared on the unorm/float base format: the bytes are the same seen through the sRGB view)
+	RenderingServer::get_singleton()->call_on_render_thread(callable_mp_static(&_drawable_clear).bind(texture.rd_texture, pixel->get_pixel(0, 0), texture.mipmaps));
 	if (texture.rd_format_srgb != RD::DATA_FORMAT_MAX) {
 		rd_view.format_override = texture.rd_format_srgb;
 		texture.rd_texture_srgb = RD::get_singleton()->texture_create_shared(rd_view, texture.rd_texture);
