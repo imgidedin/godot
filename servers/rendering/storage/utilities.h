@@ -49,6 +49,9 @@ public:
 	enum DependencyChangedNotification {
 		DEPENDENCY_CHANGED_AABB,
 		DEPENDENCY_CHANGED_MATERIAL,
+		// Jornada: the material only got a new uniform set (one of its textures was swapped or freed). Whoever keeps a copy
+		// of the set refreshes it; whoever reads it from the material when drawing has nothing to do.
+		DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET,
 		DEPENDENCY_CHANGED_MESH,
 		DEPENDENCY_CHANGED_MULTIMESH,
 		DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES,

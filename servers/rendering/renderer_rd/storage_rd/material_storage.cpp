@@ -2419,7 +2419,7 @@ void MaterialStorage::_material_uniform_set_erased(void *p_material) {
 			// if a texture is deleted, so re-create it.
 			MaterialStorage::get_singleton()->_material_queue_update(material, false, true);
 		}
-		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 	}
 }
 
@@ -2458,8 +2458,8 @@ void MaterialStorage::_update_queued_materials() {
 		material->uniform_dirty = false;
 
 		if (uniforms_changed) {
-			//some implementations such as 3D renderer cache the material uniform set, so update is required
-			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
+			//some implementations such as the mobile 3D renderer cache the material uniform set, so update is required
+			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET);
 		}
 	}
 }

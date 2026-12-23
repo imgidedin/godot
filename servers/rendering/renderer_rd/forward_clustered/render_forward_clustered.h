@@ -563,14 +563,16 @@ private:
 		uint32_t surface_index = 0;
 		uint32_t color_pass_inclusion_mask = 0;
 
+		// Jornada: the uniform sets are read from the materials when drawing, and not kept here. A material that swaps a
+		// texture gets a new set, and keeping it meant building this cache again (with the lookup of all its pipelines)
+		// for every surface of every instance that uses the material: ~35 ms for 3 thousand of them.
 		void *surface = nullptr;
-		RID material_uniform_set;
 		SceneShaderForwardClustered::ShaderData *shader = nullptr;
 		SceneShaderForwardClustered::MaterialData *material = nullptr;
 
 		void *surface_shadow = nullptr;
-		RID material_uniform_set_shadow;
 		SceneShaderForwardClustered::ShaderData *shader_shadow = nullptr;
+		SceneShaderForwardClustered::MaterialData *material_shadow = nullptr;
 
 		GeometryInstanceSurfaceDataCache *next = nullptr;
 		GeometryInstanceForwardClustered *owner = nullptr;

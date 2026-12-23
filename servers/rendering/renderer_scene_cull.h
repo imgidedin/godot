@@ -512,6 +512,10 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
 					singleton->_instance_queue_update(instance, false, true);
 				} break;
+				case Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET: {
+					// Jornada: nothing of the instance changes with a texture, except the shadow it may cut (alpha scissor).
+					singleton->_instance_shadow_changed(instance);
+				} break;
 				case Dependency::DEPENDENCY_CHANGED_MESH:
 				case Dependency::DEPENDENCY_CHANGED_PARTICLES:
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH:
@@ -1176,6 +1180,7 @@ public:
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
 
 	_FORCE_INLINE_ void _update_instance(Instance *p_instance) const;
+	void _instance_shadow_changed(const Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_instance_aabb(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_dirty_instance(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_instance_lightmap_captures(Instance *p_instance) const;

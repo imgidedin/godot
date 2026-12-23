@@ -963,13 +963,7 @@ void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask)
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
 		ERR_FAIL_NULL(geom->geometry_instance);
 		geom->geometry_instance->set_layer_mask(p_mask);
-
-		if (geom->can_cast_shadows) {
-			for (HashSet<RendererSceneCull::Instance *>::Iterator I = geom->lights.begin(); I != geom->lights.end(); ++I) {
-				InstanceLightData *light = static_cast<InstanceLightData *>((*I)->base_data);
-				light->make_shadow_dirty();
-			}
-		}
+		_instance_shadow_changed(instance);
 	}
 }
 
@@ -1626,6 +1620,20 @@ void RendererSceneCull::instance_geometry_get_shader_parameter_list(RID p_instan
 	instance->instance_uniforms.get_property_list(*p_parameters);
 }
 
+// The lights that reach the instance keep their shadow maps between frames: they draw them again.
+void RendererSceneCull::_instance_shadow_changed(const Instance *p_instance) const {
+	if (!((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !p_instance->base_data) {
+		return;
+	}
+
+	const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(p_instance->base_data);
+	if (geom->can_cast_shadows) {
+		for (const Instance *E : geom->lights) {
+			static_cast<InstanceLightData *>(E->base_data)->make_shadow_dirty();
+		}
+	}
+}
+
 void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	p_instance->version++;
 
@@ -1731,13 +1739,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
 		//make sure lights are updated if it casts shadow
-
-		if (geom->can_cast_shadows) {
-			for (const Instance *E : geom->lights) {
-				InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-				light->make_shadow_dirty();
-			}
-		}
+		_instance_shadow_changed(p_instance);
 
 		if (!p_instance->lightmap && geom->lightmap_captures.size()) {
 			//affected by lightmap captures, must update capture info!

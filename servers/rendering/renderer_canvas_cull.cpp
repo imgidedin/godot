@@ -51,7 +51,8 @@ void RendererCanvasCull::_dependency_changed(Dependency::DependencyChangedNotifi
 	Item *item = (Item *)p_tracker->userdata;
 
 	switch (p_notification) {
-		case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
+		case Dependency::DEPENDENCY_CHANGED_MATERIAL:
+		case Dependency::DEPENDENCY_CHANGED_MATERIAL_UNIFORM_SET: {
 			_canvas_cull_singleton->_item_queue_update(item, true);
 		} break;
 		default: {

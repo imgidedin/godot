@@ -406,7 +406,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		void *mesh_surface;
 
 		if (shadow_pass || p_pass_mode == PASS_MODE_DEPTH) { //regular depth pass can use these too
-			material_uniform_set = surf->material_uniform_set_shadow;
+			material_uniform_set = surf->material_shadow->uniform_set;
 			shader = surf->shader_shadow;
 			mesh_surface = surf->surface_shadow;
 
@@ -423,7 +423,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				shader = scene_shader.debug_shadow_splits_material_shader_ptr;
 			} else {
 #endif
-				material_uniform_set = surf->material_uniform_set;
+				material_uniform_set = surf->material->uniform_set;
 				shader = surf->shader;
 				surf->material->set_as_used();
 #ifdef DEBUG_ENABLED
@@ -4531,7 +4531,6 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	sdcache->shader = p_material->shader_data;
 	sdcache->material = p_material;
-	sdcache->material_uniform_set = p_material->uniform_set;
 	sdcache->surface = mesh_storage->mesh_get_surface(p_mesh, p_surface);
 	sdcache->primitive = mesh_storage->mesh_surface_get_primitive(sdcache->surface);
 	sdcache->surface_index = p_surface;
@@ -4542,7 +4541,7 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	//shadow
 	sdcache->shader_shadow = material_shadow->shader_data;
-	sdcache->material_uniform_set_shadow = material_shadow->uniform_set;
+	sdcache->material_shadow = material_shadow;
 
 	sdcache->surface_shadow = surface_shadow ? surface_shadow : sdcache->surface;
 
