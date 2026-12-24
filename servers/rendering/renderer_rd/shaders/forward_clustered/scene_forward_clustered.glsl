@@ -1224,6 +1224,36 @@ vec3 encode24(vec3 v) {
 }
 #endif // MODE_RENDER_NORMAL_ROUGHNESS
 
+#ifdef SHADOW_BODY_USED
+// How far the way from `p` along `dir` goes until it leaves for good the body's cylinder (SHADOW_BODY_BASE and
+// SHADOW_BODY_AXIS); 0 if it does not cross it.
+float shadow_body_way(vec3 p, vec3 dir, vec4 base, vec3 axis) {
+	float height = length(axis);
+	if (base.w <= 0.0 || height <= 0.0) {
+		return 0.0;
+	}
+	vec3 up = axis / height;
+	vec3 d = p - base.xyz;
+	float y = dot(d, up);
+	float dir_y = dot(dir, up);
+	vec3 side = d - up * y;
+	vec3 dir_side = dir - up * dir_y;
+	float a = max(dot(dir_side, dir_side), 1e-6);
+	float b = dot(side, dir_side);
+	float disc = b * b - a * (dot(side, side) - base.w * base.w);
+	if (disc <= 0.0) {
+		return 0.0;
+	}
+	float root = sqrt(disc);
+	float inv_y = 1.0 / (abs(dir_y) > 1e-4 ? dir_y : 1e-4);
+	float to_foot = -y * inv_y;
+	float to_top = (height - y) * inv_y;
+	float enters = max((-b - root) / a, min(to_foot, to_top));
+	float leaves = min((-b + root) / a, max(to_foot, to_top));
+	return leaves > enters ? max(leaves, 0.0) : 0.0;
+}
+#endif // SHADOW_BODY_USED
+
 void fragment_shader(in SceneData scene_data) {
 	uint instance_index = instance_index_interp;
 
@@ -1346,6 +1376,11 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_VERTEX_USED
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
+
+#ifdef SHADOW_BODY_USED
+	vec4 shadow_body_base = vec4(0.0);
+	vec3 shadow_body_axis = vec3(0.0);
+#endif // SHADOW_BODY_USED
 
 	mat3 model_normal_matrix;
 	if (bool(instances.data[instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
@@ -2333,6 +2368,10 @@ void fragment_shader(in SceneData scene_data) {
 #ifndef SHADOWS_DISABLED
 		uint shadow0 = 0;
 		uint shadow1 = 0;
+#ifdef SHADOW_BODY_USED
+		uint shadow_past_body0 = 0;
+		uint shadow_past_body1 = 0;
+#endif
 
 		float shadowmask = 1.0;
 
@@ -2378,6 +2417,10 @@ void fragment_shader(in SceneData scene_data) {
 				}
 
 				float shadow = 1.0;
+#ifdef SHADOW_BODY_USED
+				float shadow_whole = 1.0;
+				float shadow_past_body = 1.0;
+#endif
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
 					float depth_z = -vertex.z;
@@ -2392,13 +2435,31 @@ void fragment_shader(in SceneData scene_data) {
 
 #define BIAS_FUNC(m_var, m_idx) BIAS_BY(m_var, directional_lights.data[i].shadow_bias[m_idx], directional_lights.data[i].shadow_normal_bias[m_idx])
 
+#ifdef SHADOW_BODY_USED
+					// Twice at most: the whole shadow, and where it falls, again from where the way to the light leaves
+					// the body, which leaves behind what the body casts on itself.
+					vec3 shadow_vertex = vertex;
+					for (int body_pass = 0; body_pass < 2; body_pass++) {
+						if (body_pass == 1) {
+							shadow_whole = shadow;
+							float body_way = shadow < 1.0 ? shadow_body_way(vertex, light_dir, shadow_body_base, shadow_body_axis) : 0.0;
+							if (body_way <= 0.0) {
+								break;
+							}
+							shadow_vertex = vertex + light_dir * body_way;
+						}
+#define SHADOW_VERTEX shadow_vertex
+#else
+#define SHADOW_VERTEX vertex
+#endif // SHADOW_BODY_USED
+
 					//version with soft shadows, more expensive
 					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
 						uint blend_count = 0;
 						const uint blend_max = directional_lights.data[i].blend_splits ? 2 : 1;
 
 						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 0)
 
@@ -2414,7 +2475,7 @@ void fragment_shader(in SceneData scene_data) {
 						}
 
 						if (blend_count < blend_max && depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 1)
 
@@ -2439,7 +2500,7 @@ void fragment_shader(in SceneData scene_data) {
 						}
 
 						if (blend_count < blend_max && depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 2)
 
@@ -2464,7 +2525,7 @@ void fragment_shader(in SceneData scene_data) {
 						}
 
 						if (blend_count < blend_max) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 3)
 
@@ -2492,14 +2553,14 @@ void fragment_shader(in SceneData scene_data) {
 						float blur_factor;
 
 						if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 0)
 
 							pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
 							blur_factor = 1.0;
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 1)
 
@@ -2507,7 +2568,7 @@ void fragment_shader(in SceneData scene_data) {
 							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
 						} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 2)
 
@@ -2515,7 +2576,7 @@ void fragment_shader(in SceneData scene_data) {
 							// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 							blur_factor = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
 						} else {
-							vec4 v = vec4(vertex, 1.0);
+							vec4 v = vec4(SHADOW_VERTEX, 1.0);
 
 							BIAS_FUNC(v, 3)
 
@@ -2534,7 +2595,7 @@ void fragment_shader(in SceneData scene_data) {
 							float close_blend = 0.0;
 
 							if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
-								vec4 v = vec4(vertex, 1.0);
+								vec4 v = vec4(SHADOW_VERTEX, 1.0);
 								BIAS_FUNC(v, 1)
 								pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.x - directional_lights.data[i].shadow_split_offsets.x * 0.1, directional_lights.data[i].shadow_split_offsets.x, depth_z);
@@ -2551,14 +2612,14 @@ void fragment_shader(in SceneData scene_data) {
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.y;
 							} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
-								vec4 v = vec4(vertex, 1.0);
+								vec4 v = vec4(SHADOW_VERTEX, 1.0);
 								BIAS_FUNC(v, 2)
 								pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.y - directional_lights.data[i].shadow_split_offsets.y * 0.1, directional_lights.data[i].shadow_split_offsets.y, depth_z);
 								// Adjust shadow blur with reference to the first split to reduce discrepancy between shadow splits.
 								blur_factor2 = directional_lights.data[i].shadow_split_offsets.x / directional_lights.data[i].shadow_split_offsets.z;
 							} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
-								vec4 v = vec4(vertex, 1.0);
+								vec4 v = vec4(SHADOW_VERTEX, 1.0);
 								BIAS_FUNC(v, 3)
 								pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
 								pssm_blend = smoothstep(directional_lights.data[i].shadow_split_offsets.z - directional_lights.data[i].shadow_split_offsets.z * 0.1, directional_lights.data[i].shadow_split_offsets.z, depth_z);
@@ -2579,7 +2640,7 @@ void fragment_shader(in SceneData scene_data) {
 							}
 
 							if (close_blend > 0.0) {
-								vec4 v = vec4(vertex, 1.0);
+								vec4 v = vec4(SHADOW_VERTEX, 1.0);
 								BIAS_BY(v, directional_lights.data[i].shadow_close_bias, directional_lights.data[i].shadow_close_normal_bias)
 								pssm_coord = (directional_lights.data[i].shadow_close_matrix * v);
 								pssm_coord /= pssm_coord.w;
@@ -2602,6 +2663,13 @@ void fragment_shader(in SceneData scene_data) {
 					}
 #endif
 
+#ifdef SHADOW_BODY_USED
+					}
+					shadow_past_body = max(shadow, shadow_whole);
+					shadow = shadow_whole;
+#endif // SHADOW_BODY_USED
+#undef SHADOW_VERTEX
+
 #ifdef USE_VERTEX_LIGHTING
 					diffuse_light *= mix(1.0, shadow, diffuse_light_interp.a);
 					direct_specular_light *= mix(1.0, shadow, specular_light_interp.a);
@@ -2610,6 +2678,14 @@ void fragment_shader(in SceneData scene_data) {
 #undef BIAS_FUNC
 #undef BIAS_BY
 				} // shadows
+
+#ifdef SHADOW_BODY_USED
+				if (i < 4) {
+					shadow_past_body0 |= uint(clamp(shadow_past_body * 255.0, 0.0, 255.0)) << (i * 8);
+				} else {
+					shadow_past_body1 |= uint(clamp(shadow_past_body * 255.0, 0.0, 255.0)) << ((i - 4) * 8);
+				}
+#endif // SHADOW_BODY_USED
 
 				if (i < 4) {
 					shadow0 |= uint(clamp(shadow * 255.0, 0.0, 255.0)) << (i * 8);
@@ -2627,6 +2703,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 
 			shadow0 |= uint(clamp(shadowmask * 255.0, 0.0, 255.0));
+#ifdef SHADOW_BODY_USED
+			shadow_past_body0 = shadow0;
+#endif
 		}
 #endif // USE_LIGHTMAP
 
@@ -2711,6 +2790,21 @@ void fragment_shader(in SceneData scene_data) {
 
 			blur_shadow(shadow);
 
+#ifdef SHADOW_BODY_USED
+			float shadow_past_body = 1.0;
+#ifndef SHADOWS_DISABLED
+			if (i < 4) {
+				shadow_past_body = float(shadow_past_body0 >> (i * 8u) & 0xFFu) / 255.0;
+			} else {
+				shadow_past_body = float(shadow_past_body1 >> ((i - 4u) * 8u) & 0xFFu) / 255.0;
+			}
+
+			shadow_past_body = mix(1.0, shadow_past_body, directional_lights.data[i].shadow_opacity);
+#endif
+
+			blur_shadow(shadow_past_body);
+#endif // SHADOW_BODY_USED
+
 #ifdef DEBUG_DRAW_PSSM_SPLITS
 			vec3 tint = vec3(1.0);
 			if (-vertex.z < directional_lights.data[i].shadow_split_offsets.x) {
@@ -2753,6 +2847,9 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal,
 					tangent, anisotropy,
+#endif
+#ifdef SHADOW_BODY_USED
+					shadow_past_body,
 #endif
 #ifdef LIGHT_AMBIENT_USED
 					ambient_light_io,

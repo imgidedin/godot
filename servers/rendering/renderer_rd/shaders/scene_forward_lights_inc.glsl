@@ -117,6 +117,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, half source_sin2, hvec3 li
 #ifdef LIGHT_ANISOTROPY_USED
 		hvec3 B, hvec3 T, half anisotropy,
 #endif
+#ifdef SHADOW_BODY_USED
+		half attenuation_past_body,
+#endif
 #ifdef LIGHT_AMBIENT_USED
 		inout hvec3 ambient_light,
 #endif
@@ -163,6 +166,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, half source_sin2, hvec3 li
 	float specular_amount_highp = float(specular_amount);
 	vec3 light_color_highp = vec3(light_color);
 	float attenuation_highp = float(attenuation);
+#ifdef SHADOW_BODY_USED
+	float attenuation_past_body_highp = float(attenuation_past_body);
+#endif
 	float sphere_ndl_highp = light_sphere_ndl(float(dot(N, L)), float(source_sin2));
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);
@@ -767,6 +773,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifdef LIGHT_ANISOTROPY_USED
 			binormal, tangent, anisotropy,
 #endif
+#ifdef SHADOW_BODY_USED
+			omni_attenuation * shadow,
+#endif
 #ifdef LIGHT_AMBIENT_USED
 			ambient_light,
 #endif
@@ -976,6 +985,9 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			binormal, tangent, anisotropy,
 #endif
 
+#ifdef SHADOW_BODY_USED
+			spot_attenuation * shadow,
+#endif
 #ifdef LIGHT_AMBIENT_USED
 			ambient_light,
 #endif
@@ -1222,6 +1234,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	float specular_amount_highp = float(area_lights.data[idx].specular_amount);
 	vec3 light_color_highp = vec3(color);
 	float attenuation_highp = float(light_attenuation_ltc);
+#ifdef SHADOW_BODY_USED
+	float attenuation_past_body_highp = attenuation_highp;
+#endif
 	float sphere_ndl_highp = max(dot(normal_highp, light_highp), 0.0); // (no source sphere: LIGHT_AREA_DIFFUSE_MULTIPLIER)
 	vec3 diffuse_light_highp = vec3(diffuse_light);
 	vec3 specular_light_highp = vec3(specular_light);

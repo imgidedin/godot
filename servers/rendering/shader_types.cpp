@@ -138,6 +138,13 @@ ShaderTypes::ShaderTypes() {
 
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["VERTEX"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["LIGHT_VERTEX"] = ShaderLanguage::TYPE_VEC3;
+	// The body this pixel is part of, an upright or tilted cylinder in view space (SHADOW_BODY_BASE: the middle of its
+	// foot, and in w the radius; SHADOW_BODY_AXIS: from there to the middle of its top): light() gets in
+	// ATTENUATION_PAST_BODY the shadow of a directional light without what the body itself casts on this pixel (a
+	// character's own hat, hair and arms), next to the whole one in ATTENUATION. The shadow map is only read again
+	// where the whole shadow falls. Radius 0 (the default): no body, and both are the same.
+	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["SHADOW_BODY_BASE"] = ShaderLanguage::TYPE_VEC4;
+	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["SHADOW_BODY_AXIS"] = ShaderLanguage::TYPE_VEC3;
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["FRAGCOORD"] = constt(ShaderLanguage::TYPE_VEC4);
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["FRONT_FACING"] = constt(ShaderLanguage::TYPE_BOOL);
 	shader_modes[RSE::SHADER_SPATIAL].functions["fragment"].built_ins["NORMAL"] = ShaderLanguage::TYPE_VEC3;
@@ -224,6 +231,9 @@ ShaderTypes::ShaderTypes() {
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["LIGHT_AREA_DIFFUSE_MULTIPLIER"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["LIGHT_AREA_SPECULAR_MULTIPLIER"] = constt(ShaderLanguage::TYPE_VEC3);
 	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ATTENUATION"] = constt(ShaderLanguage::TYPE_FLOAT);
+	// ATTENUATION without the shadow of the body the pixel is part of (SHADOW_BODY_BASE in fragment()). Only in the
+	// Forward+ renderer and for directional lights; anywhere else, the same as ATTENUATION.
+	shader_modes[RSE::SHADER_SPATIAL].functions["light"].built_ins["ATTENUATION_PAST_BODY"] = constt(ShaderLanguage::TYPE_FLOAT);
 	// The N.L of this light for the diffuse, clamped: for an OmniLight3D with ATTENUATION_SOURCE_RADIUS, the part of
 	// its source sphere above the horizon (light_sphere_ndl), so a surface beside a large source near it is lit by
 	// what it sees of the sphere; max(dot(NORMAL, LIGHT), 0) for any other light. ATTENUATION already has the

@@ -1259,6 +1259,11 @@ void main() {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef SHADOW_BODY_USED
+	vec4 shadow_body_base = vec4(0.0); // (only the Forward+ renderer reads it)
+	vec3 shadow_body_axis = vec3(0.0);
+#endif // SHADOW_BODY_USED
+
 	mat3 model_normal_matrix;
 	if (bool(instances.data[draw_call.instance_index].flags & INSTANCE_FLAGS_NON_UNIFORM_SCALE)) {
 		model_normal_matrix = transpose(inverse(mat3(read_model_matrix)));
@@ -2179,6 +2184,9 @@ void main() {
 #endif // LIGHT_CLEARCOAT_USED
 #ifdef LIGHT_ANISOTROPY_USED
 					binormal, tangent, anisotropy,
+#endif
+#ifdef SHADOW_BODY_USED
+					shadow,
 #endif
 #ifdef LIGHT_AMBIENT_USED
 					ambient_light,

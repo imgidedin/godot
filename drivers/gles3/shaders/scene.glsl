@@ -2314,6 +2314,11 @@ void main() {
 	vec3 light_vertex = vertex;
 #endif //LIGHT_VERTEX_USED
 
+#ifdef SHADOW_BODY_USED
+	vec4 shadow_body_base = vec4(0.0); // (only the Forward+ renderer reads it)
+	vec3 shadow_body_axis = vec3(0.0);
+#endif // SHADOW_BODY_USED
+
 	highp mat3 model_normal_matrix;
 	if (bool(model_flags & uint(FLAGS_NON_UNIFORM_SCALE))) {
 		model_normal_matrix = transpose(inverse(mat3(model_matrix)));
