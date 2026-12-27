@@ -779,7 +779,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (op == Variant::OP_DIVIDE || op == Variant::OP_MODULE) {
 					// Don't optimize division and modulo since there's not check for division by zero with validated calls.
 					op_signature = 0xFFFF;
-					_code_ptr[ip + 5] = op_signature;
+					__atomic_store_n(&_code_ptr[ip + 5], (int)op_signature, __ATOMIC_RELAXED);
 				}
 #endif
 
