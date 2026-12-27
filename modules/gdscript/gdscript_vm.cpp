@@ -770,7 +770,9 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				GET_VARIANT_PTR(b, 1);
 				GET_VARIANT_PTR(dst, 2);
 				// Compute signatures (types of operands) so it can be optimized when matching.
-				uint32_t op_signature = _code_ptr[ip + 5];
+				// Read before the return type and the function below: another thread may be running this instruction for the first
+				// time, and it writes the signature last.
+				uint32_t op_signature = __atomic_load_n(&_code_ptr[ip + 5], __ATOMIC_ACQUIRE);
 				uint32_t actual_signature = (a->get_type() << 8) | (b->get_type());
 
 #ifdef DEBUG_ENABLED
@@ -803,10 +805,12 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 
 						// Check again in case another thread already set it.
 						if (_code_ptr[ip + 5] == 0) {
-							_code_ptr[ip + 5] = actual_signature;
 							_code_ptr[ip + 6] = static_cast<int>(ret_type);
 							Variant::ValidatedOperatorEvaluator *tmp = reinterpret_cast<Variant::ValidatedOperatorEvaluator *>(&_code_ptr[ip + 7]);
 							*tmp = op_func;
+							// Last: whoever sees the signature calls the function, without taking the mutex. Written first, a thread that
+							// came between the two called a null pointer.
+							__atomic_store_n(&_code_ptr[ip + 5], (int)actual_signature, __ATOMIC_RELEASE);
 						}
 					}
 					initializer_mutex.unlock();
