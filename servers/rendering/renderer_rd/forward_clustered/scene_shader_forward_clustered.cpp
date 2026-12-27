@@ -78,6 +78,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_sss = false;
 	uses_transmittance = false;
 	uses_time = false;
+	uses_previous_frame = false;
 	writes_modelview_or_projection = false;
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
@@ -135,6 +136,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 	actions.usage_flag_pointers["DISCARD"] = &uses_discard;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
+	actions.usage_flag_pointers["IN_PREVIOUS_FRAME"] = &uses_previous_frame; // Only exists in vertex().
 	actions.usage_flag_pointers["ROUGHNESS"] = &uses_roughness;
 	actions.usage_flag_pointers["NORMAL"] = &uses_normal;
 	actions.usage_flag_pointers["NORMAL_MAP"] = &uses_normal_map;
@@ -253,8 +255,9 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 bool SceneShaderForwardClustered::ShaderData::is_animated() const {
 	// A vertex moved by time or by the camera moves between frames by itself: it is drawn in the
-	// motion pass, which computes its previous position with the previous time and camera.
-	return (uses_fragment_time && uses_discard) || ((uses_vertex_time || uses_vertex_view) && uses_vertex);
+	// motion pass, which computes its previous position with the previous time and camera. The same goes
+	// for a vertex that asks which frame it is in: it moves by a clock or data of its own.
+	return (uses_fragment_time && uses_discard) || ((uses_vertex_time || uses_vertex_view || uses_previous_frame) && uses_vertex);
 }
 
 bool SceneShaderForwardClustered::ShaderData::casts_shadows() const {
