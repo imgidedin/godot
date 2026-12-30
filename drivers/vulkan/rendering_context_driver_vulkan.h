@@ -32,6 +32,7 @@
 
 #ifdef VULKAN_ENABLED
 
+#include "core/os/mutex.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_context_driver.h"
@@ -164,12 +165,18 @@ public:
 	// Vulkan-only methods.
 	struct Surface {
 		VkSurfaceKHR vk_surface = VK_NULL_HANDLE;
-		uint32_t width = 0;
-		uint32_t height = 0;
-		DisplayServerEnums::VSyncMode vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
-		bool needs_resize = false;
+		// Window events can arrive while the render thread is rebuilding the swap chain.
+		struct ResizeRequest {
+			VkExtent2D extent = {};
+			DisplayServerEnums::VSyncMode vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
+			bool hdr_output = false;
+			uint64_t revision = 0;
+		};
+		BinaryMutex mutex;
+		ResizeRequest requested;
+		uint64_t applied_revision = 0;
+		VkExtent2D active_extent = {};
 
-		bool hdr_output = false;
 		// BT.2408 recommendation of 203 nits for HDR Reference White, rounded to 200
 		// to be a more pleasant player-facing value.
 		float hdr_reference_luminance = 200.0f;

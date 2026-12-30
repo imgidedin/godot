@@ -976,86 +976,105 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkan::surface_create(c
 
 void RenderingContextDriverVulkan::surface_set_size(SurfaceID p_surface, uint32_t p_width, uint32_t p_height) {
 	Surface *surface = (Surface *)(p_surface);
-	surface->width = p_width;
-	surface->height = p_height;
-	surface->needs_resize = true;
+	MutexLock lock(surface->mutex);
+	surface->requested.extent = { p_width, p_height };
+	surface->requested.revision++;
 }
 
 void RenderingContextDriverVulkan::surface_set_vsync_mode(SurfaceID p_surface, DisplayServerEnums::VSyncMode p_vsync_mode) {
 	Surface *surface = (Surface *)(p_surface);
-	surface->vsync_mode = p_vsync_mode;
-	surface->needs_resize = true;
+	MutexLock lock(surface->mutex);
+	surface->requested.vsync_mode = p_vsync_mode;
+	surface->requested.revision++;
 }
 
 DisplayServerEnums::VSyncMode RenderingContextDriverVulkan::surface_get_vsync_mode(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
-	return surface->vsync_mode;
+	MutexLock lock(surface->mutex);
+	return surface->requested.vsync_mode;
 }
 
 void RenderingContextDriverVulkan::surface_set_hdr_output_enabled(SurfaceID p_surface, bool p_enabled) {
 	Surface *surface = (Surface *)(p_surface);
-	surface->hdr_output = p_enabled;
-	surface->needs_resize = true;
+	MutexLock lock(surface->mutex);
+	surface->requested.hdr_output = p_enabled;
+	surface->requested.revision++;
 }
 
 bool RenderingContextDriverVulkan::surface_get_hdr_output_enabled(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
-	return surface->hdr_output;
+	MutexLock lock(surface->mutex);
+	return surface->requested.hdr_output;
 }
 
 void RenderingContextDriverVulkan::surface_set_hdr_output_reference_luminance(SurfaceID p_surface, float p_reference_luminance) {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	surface->hdr_reference_luminance = p_reference_luminance;
 }
 
 float RenderingContextDriverVulkan::surface_get_hdr_output_reference_luminance(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	return surface->hdr_reference_luminance;
 }
 
 void RenderingContextDriverVulkan::surface_set_hdr_output_max_luminance(SurfaceID p_surface, float p_max_luminance) {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	surface->hdr_max_luminance = p_max_luminance;
 }
 
 float RenderingContextDriverVulkan::surface_get_hdr_output_max_luminance(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	return surface->hdr_max_luminance;
 }
 
 void RenderingContextDriverVulkan::surface_set_hdr_output_linear_luminance_scale(SurfaceID p_surface, float p_linear_luminance_scale) {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	surface->hdr_linear_luminance_scale = p_linear_luminance_scale;
 }
 
 float RenderingContextDriverVulkan::surface_get_hdr_output_linear_luminance_scale(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	return surface->hdr_linear_luminance_scale;
 }
 
 float RenderingContextDriverVulkan::surface_get_hdr_output_max_value(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
+	MutexLock lock(surface->mutex);
 	return MAX(surface->hdr_max_luminance / MAX(surface->hdr_reference_luminance, 1.0f), 1.0f);
 }
 
 uint32_t RenderingContextDriverVulkan::surface_get_width(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
-	return surface->width;
+	MutexLock lock(surface->mutex);
+	return surface->active_extent.width ? surface->active_extent.width : surface->requested.extent.width;
 }
 
 uint32_t RenderingContextDriverVulkan::surface_get_height(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
-	return surface->height;
+	MutexLock lock(surface->mutex);
+	return surface->active_extent.height ? surface->active_extent.height : surface->requested.extent.height;
 }
 
 void RenderingContextDriverVulkan::surface_set_needs_resize(SurfaceID p_surface, bool p_needs_resize) {
 	Surface *surface = (Surface *)(p_surface);
-	surface->needs_resize = p_needs_resize;
+	MutexLock lock(surface->mutex);
+	if (p_needs_resize) {
+		surface->requested.revision++;
+	} else {
+		surface->applied_revision = surface->requested.revision;
+	}
 }
 
 bool RenderingContextDriverVulkan::surface_get_needs_resize(SurfaceID p_surface) const {
 	Surface *surface = (Surface *)(p_surface);
-	return surface->needs_resize;
+	MutexLock lock(surface->mutex);
+	return surface->requested.revision != surface->applied_revision;
 }
 
 void RenderingContextDriverVulkan::surface_destroy(SurfaceID p_surface) {

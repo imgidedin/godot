@@ -3840,7 +3840,7 @@ struct FormatCandidate {
 	RDD::ColorSpace rdd_colorspace;
 };
 
-bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space) {
+bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, bool p_hdr_output_requested, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space) {
 	DEV_ASSERT(p_surface != 0);
 
 	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(p_surface);
@@ -3872,11 +3872,10 @@ bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextD
 	}
 
 	bool colorspace_supported = context_driver->is_colorspace_supported();
-	bool hdr_output_requested = context_driver->surface_get_hdr_output_enabled(p_surface);
 
 	// Determine which formats to prefer based on the requested capabilities.
 	FixedVector<FormatCandidate, 6> preferred_formats;
-	if (hdr_output_requested) {
+	if (p_hdr_output_requested) {
 		// Our preferred HDR format is 16-bit float + extended linear.
 		if (context_driver->is_colorspace_externally_managed()) {
 			// When the colorspace is managed externally to the driver we need to disable its color management.
@@ -3919,7 +3918,7 @@ bool RenderingDeviceDriverVulkan::_determine_swap_chain_format(RenderingContextD
 	}
 
 	// Warnings for when HDR capabilities are requested but not found.
-	if (hdr_output_requested) {
+	if (p_hdr_output_requested) {
 		if (!colorspace_supported && !context_driver->is_colorspace_externally_managed()) {
 			WARN_PRINT("HDR output requested but the vulkan driver does not support VK_EXT_swapchain_colorspace, falling back to SDR.");
 		}
@@ -4016,46 +4015,33 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 										"previous errors and try launching with --gpu-validation.");
 	}
 
-	// Retrieve the surface's capabilities.
+	// Do not hold the surface lock across Vulkan calls, which may need the window thread.
 	RenderingContextDriverVulkan::Surface *surface = (RenderingContextDriverVulkan::Surface *)(swap_chain->surface);
+	RenderingContextDriverVulkan::Surface::ResizeRequest request;
+	{
+		MutexLock lock(surface->mutex);
+		// Also retry after a partial failure if the driver initiated the resize.
+		surface->requested.revision++;
+		request = surface->requested;
+	}
+
+	// Retrieve the surface's capabilities.
 	VkSurfaceCapabilitiesKHR surface_capabilities = {};
 	VkResult err = functions.GetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface->vk_surface, &surface_capabilities);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan surface capabilities (VkResult error %d).", err));
 
-	// No swapchain yet, this is the first time we're creating it.
-	if (!swap_chain->vk_swapchain) {
-		if (surface_capabilities.currentExtent.width == 0xFFFFFFFF) {
-			// The current extent is currently undefined, so the current surface width and height will be clamped to the surface's capabilities.
-			// We make sure to overwrite surface_capabilities.currentExtent.width so that the same check further below
-			// does not set extent.width = CLAMP( surface->width, ... ) on the first run of this function, because
-			// that'd be potentially unswapped.
-			surface_capabilities.currentExtent.width = CLAMP(surface->width, surface_capabilities.minImageExtent.width, surface_capabilities.maxImageExtent.width);
-			surface_capabilities.currentExtent.height = CLAMP(surface->height, surface_capabilities.minImageExtent.height, surface_capabilities.maxImageExtent.height);
-		}
-
-		// We must SWAP() only once otherwise we'll keep ping-ponging between
-		// the right and wrong resolutions after multiple calls to swap_chain_resize().
-		if (surface_capabilities.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
-				surface_capabilities.currentTransform & VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) {
-			// Swap to get identity width and height.
-			SWAP(surface_capabilities.currentExtent.width, surface_capabilities.currentExtent.height);
-		}
+	VkExtent2D extent = surface_capabilities.currentExtent;
+	if (extent.width == 0xFFFFFFFF) {
+		extent.width = CLAMP(request.extent.width, surface_capabilities.minImageExtent.width, surface_capabilities.maxImageExtent.width);
+		extent.height = CLAMP(request.extent.height, surface_capabilities.minImageExtent.height, surface_capabilities.maxImageExtent.height);
 	}
 
-	VkExtent2D extent;
-	if (surface_capabilities.currentExtent.width == 0xFFFFFFFF) {
-		// The current extent is currently undefined, so the current surface width and height will be clamped to the surface's capabilities.
-		// We can only be here on the second call to swap_chain_resize(), by which time surface->width & surface->height should already be swapped if needed.
-		extent.width = CLAMP(surface->width, surface_capabilities.minImageExtent.width, surface_capabilities.maxImageExtent.width);
-		extent.height = CLAMP(surface->height, surface_capabilities.minImageExtent.height, surface_capabilities.maxImageExtent.height);
-	} else {
-		// Grab the dimensions from the current extent.
-		extent = surface_capabilities.currentExtent;
-		surface->width = extent.width;
-		surface->height = extent.height;
+	// Apply the initial surface rotation only once.
+	if (!swap_chain->vk_swapchain && (surface_capabilities.currentTransform & (VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR))) {
+		SWAP(extent.width, extent.height);
 	}
 
-	if (surface->width == 0 || surface->height == 0) {
+	if (extent.width == 0 || extent.height == 0) {
 		// The surface doesn't have valid dimensions, so we can't create a swap chain.
 		return ERR_SKIP;
 	}
@@ -4073,7 +4059,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	// Choose the present mode based on the display server setting.
 	VkPresentModeKHR present_mode = VkPresentModeKHR::VK_PRESENT_MODE_FIFO_KHR;
 	String present_mode_name = "Enabled";
-	switch (surface->vsync_mode) {
+	switch (request.vsync_mode) {
 		case DisplayServerEnums::VSYNC_MAILBOX:
 			present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
 			present_mode_name = "Mailbox";
@@ -4096,7 +4082,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	if (!present_mode_available) {
 		// Present mode is not available, fall back to FIFO which is guaranteed to be supported.
 		WARN_PRINT(vformat("The requested V-Sync mode %s is not available. Falling back to V-Sync mode Enabled.", present_mode_name));
-		surface->vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
+		request.vsync_mode = DisplayServerEnums::VSYNC_ENABLED;
 		present_mode = VkPresentModeKHR::VK_PRESENT_MODE_FIFO_KHR;
 	}
 
@@ -4133,7 +4119,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	VkFormat format = VK_FORMAT_UNDEFINED;
 	VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 	RDD::ColorSpace rdd_color_space = COLOR_SPACE_REC709_NONLINEAR_SRGB;
-	if (!_determine_swap_chain_format(swap_chain->surface, format, color_space, rdd_color_space)) {
+	if (!_determine_swap_chain_format(swap_chain->surface, request.hdr_output, format, color_space, rdd_color_space)) {
 		ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Vulkan surface did not return any valid formats.");
 	} else {
 		swap_chain->format = format;
@@ -4315,8 +4301,8 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	fb_create_info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
 	fb_create_info.renderPass = vk_render_pass;
 	fb_create_info.attachmentCount = 1;
-	fb_create_info.width = surface->width;
-	fb_create_info.height = surface->height;
+	fb_create_info.width = extent.width;
+	fb_create_info.height = extent.height;
 	fb_create_info.layers = 1;
 
 	VkFramebuffer vk_framebuffer;
@@ -4343,8 +4329,16 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		swap_chain->present_semaphores.push_back(vk_semaphore);
 	}
 
-	// Once everything's been created correctly, indicate the surface no longer needs to be resized.
-	context_driver->surface_set_needs_resize(swap_chain->surface, false);
+	// Draw with the actual image extent. Never overwrite a request received during creation.
+	{
+		MutexLock lock(surface->mutex);
+		surface->active_extent = extent;
+		surface->applied_revision = request.revision;
+		if (surface->requested.revision == request.revision) {
+			surface->requested.extent = extent;
+			surface->requested.vsync_mode = request.vsync_mode;
+		}
+	}
 
 	return OK;
 }

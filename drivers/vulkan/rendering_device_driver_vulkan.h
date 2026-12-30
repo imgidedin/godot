@@ -502,7 +502,7 @@ private:
 #endif
 	};
 
-	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
+	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, bool p_hdr_output_requested, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
 	bool _pace_present(SwapChain *p_swap_chain);
 	static const int PACE_MISSES = 3;
